@@ -131,10 +131,10 @@ def mostrar_resultados(*_):
     lista.config(values=achados)
     if not achados:
         tk.Label(caixa, text="Nenhuma janela achada — abra o jogo e digite de novo.",
-                 bg=FUNDO, fg="#ffb84d", font=("Segoe UI", 9)).pack(anchor="w", pady=2)
+                 bg=caixa["bg"], fg="#ffb84d", font=("Segoe UI", 9)).pack(anchor="w", pady=2)
         return
     for n in achados:
-        linha_r = tk.Frame(caixa, bg=CARTAO if nomes.get(n) == jogo_selecionado else FUNDO,
+        linha_r = tk.Frame(caixa, bg=CARTAO if nomes.get(n) == jogo_selecionado else caixa["bg"],
                            cursor="hand2")
         linha_r.pack(fill="x", pady=1)
         icone = tk.Canvas(linha_r, width=28, height=28, bg=linha_r["bg"], highlightthickness=0)
@@ -147,7 +147,7 @@ def mostrar_resultados(*_):
             w.bind("<Button-1>", lambda e, n=n: selecionar_jogo(n))
             w.bind("<Enter>", lambda e, f=linha_r: f.config(bg=CARTAO))
             w.bind("<Leave>", lambda e, f=linha_r, n=n:
-                   f.config(bg=CARTAO if nomes.get(n) == jogo_selecionado else FUNDO))
+                   f.config(bg=CARTAO if nomes.get(n) == jogo_selecionado else caixa["bg"]))
 
 def atualizar_janelas(*_):
     mostrar_resultados()
@@ -338,17 +338,17 @@ def mostrar_historico():
     itens = [("★ ", f) for f in dados.get("favoritos", [])] + \
             [("", h) for h in dados.get("historico", [])]
     if not itens:
-        tk.Label(caixa, text="Nenhuma tarefa ainda.", bg=FUNDO, fg="#9a9ec7",
+        tk.Label(caixa, text="Nenhuma tarefa ainda.", bg=caixa["bg"], fg="#9a9ec7",
                  font=("Segoe UI", 9)).pack(anchor="w")
         return
     for prefixo, reg in itens[:8]:
         texto = f"{prefixo}{reg.get('jogo', '')} — {reg.get('tarefa', '')}"[:64]
         b = tk.Button(caixa, text=texto, anchor="w", relief="flat", cursor="hand2",
-                      bg=FUNDO, fg=TEXTO, font=("Segoe UI", 9),
+                      bg=caixa["bg"], fg=TEXTO, font=("Segoe UI", 9),
                       command=lambda r=reg: aplicar_registro(r))
         b.pack(fill="x", pady=1)
         b.bind("<Enter>", lambda e, b=b: b.config(bg=CARTAO))
-        b.bind("<Leave>", lambda e, b=b: b.config(bg=FUNDO))
+        b.bind("<Leave>", lambda e, b=b: b.config(bg=caixa["bg"]))
 
 def favoritar():
     snap = snapshot_campos()
@@ -641,7 +641,7 @@ if not termos():
     sys.exit()
 app = tk.Tk()
 app.title("Vigília")
-app.configure(bg=FUNDO, padx=22, pady=10)
+app.configure(bg=FUNDO, padx=36, pady=18)
 app.attributes("-alpha", 0.0)
 estilo = ttk.Style()
 estilo.theme_use("clam")
@@ -650,7 +650,7 @@ estilo.map("TCombobox", fieldbackground=[("readonly", CARTAO)], foreground=[("re
 CAMPO = dict(bg=CARTAO, fg=TEXTO, insertbackground=TEXTO, relief="flat", font=("Segoe UI", 10))
 
 def rotulo(texto):
-    tk.Label(pai, text=texto, bg=FUNDO, fg=TEXTO, font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(8, 2))
+    tk.Label(pai, text=texto, bg=pai["bg"], fg=TEXTO, font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(10, 3))
 
 def botao(pai, texto, acao, cor=CARTAO, letra=TEXTO):
     b = tk.Button(pai, text=texto, command=acao, bg=cor, fg=letra, relief="flat", cursor="hand2",
@@ -660,7 +660,7 @@ def botao(pai, texto, acao, cor=CARTAO, letra=TEXTO):
     return b
 
 def linha(*itens):
-    q = tk.Frame(pai, bg=FUNDO)
+    q = tk.Frame(pai, bg=pai["bg"])
     q.pack(fill="x", pady=3)
     for texto, acao in itens:
         botao(q, texto, acao).pack(side="left", expand=True, fill="x", padx=2)
@@ -682,24 +682,28 @@ ponto.pack(side="left")
 pena = ponto.create_polygon([0] * 6, smooth=True, outline="")
 barbas = [ponto.create_line(0, 0, 0, 0, fill="#cfc6ff", width=1) for _ in range(7)]
 haste = ponto.create_line(0, 0, 0, 0, fill="#efeaff", width=2, smooth=True)
-tk.Label(topo, text="Vigília", bg=FUNDO, fg=TEXTO, font=("Segoe UI", 22, "bold")).pack(side="left", padx=6)
+tk.Label(topo, text="Vigília", bg=FUNDO, fg=TEXTO, font=("Segoe UI", 30, "bold")).pack(side="left", padx=8)
+tk.Label(topo, text="sua ajudante de IA nos jogos", bg=FUNDO, fg="#9a9ec7",
+         font=("Segoe UI", 12)).pack(side="left", padx=4, pady=(14, 0))
 botao(topo, "Como conectar?", ajuda).pack(side="right")
+tk.Frame(app, bg=ROXO, height=2).pack(fill="x", pady=(10, 4))
 meio = tk.Frame(app, bg=FUNDO)
-meio.pack(expand=True)
-esq, dire = tk.Frame(meio, bg=FUNDO), tk.Frame(meio, bg=FUNDO)
-esq.pack(side="left", anchor="n", padx=20)
-dire.pack(side="left", anchor="n", padx=20)
+meio.pack(expand=True, fill="both", pady=10)
+esq = tk.Frame(meio, bg="#12142a", padx=26, pady=18)
+dire = tk.Frame(meio, bg="#12142a", padx=26, pady=18)
+esq.pack(side="left", expand=True, fill="both", padx=(0, 14))
+dire.pack(side="left", expand=True, fill="both", padx=(14, 0))
 pai = esq
 rotulo("Jogo (digite pra buscar — ex.: roblox — e clique no resultado)")
-lista = ttk.Combobox(pai, width=58, postcommand=atualizar_janelas)
+lista = ttk.Combobox(pai, width=72, postcommand=atualizar_janelas)
 lista.pack(fill="x")
-resultados = tk.Frame(pai, bg=FUNDO)
+resultados = tk.Frame(pai, bg=pai["bg"])
 resultados.pack(fill="x", pady=(2, 4))
 lista.bind("<KeyRelease>", lambda e: (mostrar_resultados(), agendar_autosave()))
 lista.bind("<FocusIn>", mostrar_resultados)
 lista.bind("<<ComboboxSelected>>", lambda e: selecionar_jogo(lista.get()))
 rotulo("O que fazer")
-tarefa = tk.Text(pai, height=4, width=52, **CAMPO)
+tarefa = tk.Text(pai, height=7, width=66, **CAMPO)
 tarefa.pack(fill="x")
 linha(("Olhar a tela", lambda: modelo("Olhe a tela e me diga o que vê, sem clicar.")),
       ("Pegar o trem", lambda: modelo("Pegue o próximo trem até: ")),
@@ -723,20 +727,20 @@ ia.pack(fill="x", pady=(0, 8))
 botao(pai, "▶  Agendar", agendar, ROXO, FUNDO).pack(fill="x", pady=2)
 linha(("Parar", parar), ("Ver registro", ver_log))
 rotulo("Controle")
-rotulo_controle = tk.Label(pai, text="Pronta — ninguém jogando ainda", bg=FUNDO,
+rotulo_controle = tk.Label(pai, text="Pronta — ninguém jogando ainda", bg=pai["bg"],
                            fg="#9a9ec7", font=("Segoe UI", 10, "bold"))
 rotulo_controle.pack(anchor="w", pady=(0, 2))
-q_controle = tk.Frame(pai, bg=FUNDO)
+q_controle = tk.Frame(pai, bg=pai["bg"])
 q_controle.pack(fill="x", pady=3)
 btn_assumir = botao(q_controle, "✋ Assumir o controle", assumir_controle, "#ffb84d", FUNDO)
 btn_assumir.pack(side="left", expand=True, fill="x", padx=2)
 btn_devolver = botao(q_controle, "↩ Devolver o controle", devolver_controle, "#5dffa5", FUNDO)
 btn_devolver.pack(side="left", expand=True, fill="x", padx=2)
-rotulo_estimativa = tk.Label(pai, text=texto_estimativa(), bg=FUNDO, fg="#cfc6ff",
+rotulo_estimativa = tk.Label(pai, text=texto_estimativa(), bg=pai["bg"], fg="#cfc6ff",
                              font=("Segoe UI", 10, "bold"))
 rotulo_estimativa.pack(anchor="w", pady=(4, 0))
 texto_prog = tk.StringVar(value="")
-tk.Label(pai, textvariable=texto_prog, bg=FUNDO, fg=TEXTO,
+tk.Label(pai, textvariable=texto_prog, bg=pai["bg"], fg=TEXTO,
          font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(6, 2))
 estilo.configure("Vigilia.Horizontal.TProgressbar", troughcolor=CARTAO,
                  background=ROXO, bordercolor=CARTAO, lightcolor=ROXO, darkcolor=ROXO)
@@ -748,13 +752,14 @@ linha(("Ligar no Claude Desktop", ligar_claude), ("Copiar configuração", copia
 linha(("+ Adicionar outro conector", novo_conector))
 linha(("Testar conector / IA", testar_conector), ("Mostrar/ocultar barrinha", alternar_hotbar))
 rotulo("Histórico e favoritos (1 clique reaplica)")
-caixa_historico = tk.Frame(pai, bg=FUNDO)
+caixa_historico = tk.Frame(pai, bg=pai["bg"])
 caixa_historico.pack(fill="x")
 for campo in (tarefa, hora, minutos):
     campo.bind("<KeyRelease>", agendar_autosave)
 ia.bind("<<ComboboxSelected>>", agendar_autosave)
 status = tk.StringVar(value="Pronta. Emergência: mouse no canto da tela.")
-tk.Label(dire, textvariable=status, bg=FUNDO, fg=ROXO, wraplength=400).pack(pady=8)
+tk.Label(dire, textvariable=status, bg=dire["bg"], fg=ROXO, wraplength=460,
+         font=("Segoe UI", 10, "bold")).pack(pady=10, anchor="w")
 salvo = _ler_prefs()
 if salvo:
     if salvo.get("jogo"):
@@ -836,8 +841,18 @@ def criar_hotbar():
     # painel extra OPCIONAL (escondido; só abre no ⓘ)
     hotbar_extra = tk.Frame(hotbar, bg="#14162a", padx=14, pady=8)
     hotbar_rotulos["extra"] = tk.Label(hotbar_extra, text="", bg="#14162a", fg=TEXTO,
-                                       font=("Segoe UI", 10), justify="left", anchor="w")
+                                       font=("Segoe UI", 10), justify="left", anchor="w",
+                                       wraplength=520)
     hotbar_rotulos["extra"].pack(fill="x")
+    linha_extra = tk.Frame(hotbar_extra, bg="#14162a")
+    linha_extra.pack(fill="x", pady=(6, 2))
+    for texto_b, acao in (("⏹ Parar tarefa", lambda: parar("Parado pelo painel.")),
+                          ("✋ Assumir", assumir_controle),
+                          ("↩ Devolver", devolver_controle),
+                          ("Abrir janela", lambda: app.deiconify() or app.lift())):
+        tk.Button(linha_extra, text=texto_b, command=acao, relief="flat", cursor="hand2",
+                  bg="#262a45", fg=TEXTO, font=("Segoe UI", 9, "bold"),
+                  padx=10, pady=4).pack(side="left", padx=3)
     atualizar_hotbar()
 
 def alternar_extra_hotbar():
@@ -848,7 +863,7 @@ def alternar_extra_hotbar():
         hotbar.geometry(f"{hotbar.winfo_width()}x48")
     else:
         hotbar_extra.pack(fill="x")
-        hotbar.geometry(f"{hotbar.winfo_width()}x118")
+        hotbar.geometry(f"{hotbar.winfo_width()}x190")
     atualizar_hotbar()
 
 def alternar_hotbar():
@@ -869,10 +884,17 @@ def atualizar_hotbar():
         estado = ("✋ Você no controle" if controle_usuario else
                   "🤖 IA no controle" if proc else
                   "🕐 Agendada" if inicio else "Pronta")
+        agora = dt.datetime.now()
+        decorrido = (str(agora - inicio_real).split(".")[0]
+                     if proc and inicio_real else "—")
+        restante = (str(max(fim - agora, dt.timedelta(0))).split(".")[0]
+                    if fim and (proc or inicio) else "—")
         hotbar_rotulos["extra"].config(text=(
-            f"{estado}\n{status.get()}\n"
-            f"Jogo: {lista.get() or '—'}  •  IA: {ia.get()}  •  "
-            f"Emergência: mouse no canto da tela"))
+            f"{estado}  •  {texto_estimativa()}\n"
+            f"🎮 Jogo: {lista.get() or '—'}\n"
+            f"📝 Tarefa: {tarefa.get('1.0', 'end').strip()[:90] or '—'}\n"
+            f"⏳ Decorrido: {decorrido}  •  Restante (limite): {restante}  •  IA: {ia.get()}\n"
+            f"{status.get()}"))
         hotbar.attributes("-topmost", True)
     except (NameError, tk.TclError):
         pass
@@ -910,5 +932,7 @@ surgir()
 balancar()
 criar_hotbar()
 app.state("zoomed")
+app.bind("<F11>", lambda e: app.attributes("-fullscreen", not app.attributes("-fullscreen")))
+app.bind("<Escape>", lambda e: app.attributes("-fullscreen", False))
 relogio()
 app.mainloop()
