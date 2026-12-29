@@ -1,3 +1,4 @@
+
 name: Montar app
 on:
   push:
@@ -23,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.11", architecture: "x86"}
-      - run: pip install -r requirements.txt pyinstaller
+      - run: pip install cryptography==42.0.8 && pip install -r requirements.txt pyinstaller
       - run: pyinstaller --onefile --hide-console hide-early --name Vigilia-32 --add-data "TERMOS.md;." --collect-all mcp app.py
       - uses: actions/upload-artifact@v4
         with: {name: win32, path: dist/Vigilia-32.exe}
