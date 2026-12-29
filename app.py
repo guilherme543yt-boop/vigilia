@@ -66,6 +66,9 @@ _ultimo_snapshot = None
 estimativa_min = None
 inicio_real = None
 EXTENSOES_JOGO = {".lnk", ".exe", ".bat", ".cmd", ".url"}
+LINK_VIDEO_TUTORIAL = ""  # TODO Guilherme: colar aqui o link do vídeo tutorial quando gravar
+terminar_se_faltar_pouco = None  # BooleanVar criado na UI
+_graca_usada = False
 
 def acordado(ligar):
     try:
@@ -729,6 +732,42 @@ def texto_estimativa():
         return f"⏱ Estimativa: ~{estimativa_min} min de tarefa"
     return "⏱ Estimativa: aparece ao agendar"
 
+def montar_pedido(alvo, texto):
+    """Prompt escondido: a IA vê isto sempre que a tarefa começa."""
+    video = (f"\nVídeo tutorial da Vigília: {LINK_VIDEO_TUTORIAL}"
+             if LINK_VIDEO_TUTORIAL else
+             "\n(Vídeo tutorial ainda não publicado.)")
+    graca = ("Se o tempo acabar faltando pouco pra terminar a missão atual, "
+             "termine aquela missão e só então pare."
+             if terminar_se_faltar_pouco is not None and terminar_se_faltar_pouco.get()
+             else "Quando o tempo acabar, pare na hora, mesmo no meio da missão.")
+    return (
+        "Use o conector vigilia. " + alvo + video + "\n"
+        "REGRAS — aja como humano: clique na pasta, selecione o jogo, entre nele e "
+        "ande normalmente (inclusive girar 360 nos jogos que permitem). Nada de "
+        "teleporte de mouse nem movimentos secos: o conector já move o mouse em "
+        "curva suave com cursor roxo visível; espere entre ações como uma pessoa.\n"
+        "Veja o inventário e pegue antes os itens essenciais. Se travar, procure "
+        "outra saída; se não der, pare e explique. Não compre nem troque nada. "
+        "Não use cheat, exploit nem tente virar admin/moderador: se pedirem algo "
+        "impossível assim, explique por que não dá e ofereça o que você pode fazer "
+        "(farm, missões, ajudar em outra coisa).\n"
+        + graca + "\n"
+        f"Tarefa do jogador: {texto}. Ao terminar, use parar e relate o que fez "
+        "e o que não conseguiu fazer.")
+
+def relatorio_final():
+    """Relato honesto ao acabar o tempo: o que o registro mostra."""
+    try:
+        linhas = (DADOS / "vigilia.log").read_text(encoding="utf-8", errors="ignore").strip().splitlines()
+        resumo = linhas[-1][:220] if linhas else "sem registro da IA"
+    except OSError:
+        resumo = "sem registro da IA"
+    texto = (f"⏰ Tempo encerrado em {jogo_nome or 'jogo'}. "
+             f"Último registro: {resumo}. Confira no jogo o que foi feito.")
+    status.set(texto)
+    chat_adicionar("Vigília", texto)
+
 def agendar():
     global inicio, fim, pedido, ia_atual, estimativa_min
     if inicio or proc:
@@ -761,9 +800,7 @@ def agendar():
     else:
         alvo = (f"O jogo {jogo_nome} foi aberto agora pela Vigília. Liste as janelas, "
                 f"espere ele carregar e escolha a janela do jogo {jogo_nome}.")
-    pedido = (f"Use o conector vigilia. {alvo} Pesquise um guia atual. "
-              f"Veja o inventário e pegue antes os itens essenciais. Se travar, procure outra saída; "
-              f"se não der, pare. Não compre nem troque nada. Tarefa: {texto}. Ao terminar, use parar.")
+    pedido = montar_pedido(alvo, texto)
     acordado(True)
     estado, titulo, _ = verificar_conexao()
     aviso = "" if estado == "ok" else f" ⚠ {titulo}."
@@ -795,9 +832,21 @@ def parar(motivo="Parado.", concluir=False):
     atualizar_botoes_controle()
     atualizar_progresso()
 
+def iniciar_agora():
+    por(hora, "agora")
+    agendar()
+
 def iniciar():
-    global proc, inicio, inicio_real
+    global proc, inicio, inicio_real, _graca_usada
+    _graca_usada = False
     inicio_real = dt.datetime.now()
+    try:
+        if hotbar is None:
+            criar_hotbar()
+        else:
+            hotbar.deiconify()
+    except Exception:
+        pass
     if jogo_arquivo:
         abrir_jogo_escolhido()
     if ia_atual == "Lembrete (grátis)":
@@ -851,7 +900,7 @@ def atualizar_progresso():
     atualizar_hotbar()
 
 def relogio():
-    global _ultimo_snapshot
+    global _ultimo_snapshot, _graca_usada, fim
     agora = dt.datetime.now()
     snap = snapshot_campos()
     if snap is not None and snap != _ultimo_snapshot:
@@ -863,7 +912,15 @@ def relogio():
             parar("✔ A IA encerrou. Confira o jogo." if proc.returncode == 0
                   else "Erro. Veja vigilia.log.", concluir=True)
         elif proc and fim and agora >= fim:
-            parar("⏰ Limite de tempo atingido.", concluir=True)
+            if (terminar_se_faltar_pouco is not None and terminar_se_faltar_pouco.get()
+                    and not _graca_usada):
+                _graca_usada = True
+                fim += dt.timedelta(minutes=10)
+                status.set("⏳ Tempo acabou, mas falta pouco: +10 min pra terminar a missão e sair.")
+                chat_adicionar("Vigília", "Tempo acabou faltando pouco — dei +10 min pra terminar a missão.")
+            else:
+                relatorio_final()
+                parar(status.get(), concluir=True)
     atualizar_progresso()
     app.after(1000, relogio)
 
@@ -873,9 +930,9 @@ hotbar_extra = None
 hotbar_rotulos = {}
 
 def _botao_redondo(pai, simbolo, acao, cor="#262a45"):
-    c = tk.Canvas(pai, width=38, height=38, bg="#14162a", highlightthickness=0, cursor="hand2")
-    circulo = c.create_oval(2, 2, 36, 36, fill=cor, outline="")
-    c.create_text(19, 19, text=simbolo, fill=TEXTO, font=("Segoe UI", 13, "bold"))
+    c = tk.Canvas(pai, width=44, height=44, bg="#14162a", highlightthickness=0, cursor="hand2")
+    circulo = c.create_oval(2, 2, 42, 42, fill=cor, outline="#3a3f75", width=2)
+    c.create_text(22, 22, text=simbolo, fill=TEXTO, font=("Segoe UI", 15, "bold"))
     c.bind("<Button-1>", lambda e: acao())
     c.bind("<Enter>", lambda e: c.itemconfig(circulo, fill=ROXO))
     c.bind("<Leave>", lambda e: c.itemconfig(circulo, fill=cor))
@@ -892,9 +949,9 @@ def criar_hotbar():
     except tk.TclError:
         pass
     hotbar.configure(bg="#14162a")
-    largura = 580
+    largura = 620
     x = max((hotbar.winfo_screenwidth() - largura) // 2, 0)
-    hotbar.geometry(f"{largura}x48+{x}+8")
+    hotbar.geometry(f"{largura}x56+{x}+10")
     barra = tk.Frame(hotbar, bg="#14162a")
     barra.pack(fill="x")
     mini = tk.Canvas(barra, width=34, height=38, bg="#14162a", highlightthickness=0)
@@ -942,7 +999,7 @@ def alternar_extra_hotbar():
         return
     if hotbar_extra.winfo_ismapped():
         hotbar_extra.pack_forget()
-        hotbar.geometry(f"{hotbar.winfo_width()}x48")
+        hotbar.geometry(f"{hotbar.winfo_width()}x56")
     else:
         hotbar_extra.pack(fill="x")
         hotbar.geometry(f"{hotbar.winfo_width()}x200")
@@ -981,6 +1038,65 @@ def atualizar_hotbar():
         hotbar.attributes("-topmost", True)
     except (NameError, tk.TclError):
         pass
+
+# ---------- chat com a IA ----------
+def chat_adicionar(quem, texto):
+    try:
+        chat_caixa.config(state="normal")
+        chat_caixa.insert("end", f"{quem}: {texto}\n\n")
+        chat_caixa.see("end")
+        chat_caixa.config(state="disabled")
+    except (NameError, tk.TclError):
+        pass
+
+def _resposta_local(mensagem):
+    m = normalizar(mensagem)
+    if any(k in m for k in ("adm", "admin", "moderador", "cheat", "hack", "robux gratis", "item gratis")):
+        return ("Isso eu não consigo fazer: virar adm/moderador ou usar cheat depende "
+                "dos donos do jogo e pode banir sua conta. O que eu posso fazer por "
+                "você: farmar, completar missões, upar seu personagem e ajudar a "
+                "juntar itens jogando normalmente. Quer que eu faça alguma dessas?")
+    return ("Pra eu responder e jogar de verdade, conecte uma IA (Muse Code ou "
+            "Claude Code) no cartão Conexão — ela roda em segundo plano e responde "
+            "aqui no chat. Enquanto isso, você pode escolher o jogo na pasta, "
+            "escrever a tarefa e clicar em INICIAR.")
+
+def chat_enviar(*_):
+    mensagem = chat_entry.get().strip()
+    if not mensagem:
+        return
+    chat_entry.delete(0, "end")
+    chat_adicionar("Você", mensagem)
+    escolha = ia.get()
+    exe = shutil.which("muse" if escolha == "Muse Code" else "claude") \
+        if escolha != "Lembrete (grátis)" else None
+    if not exe:
+        chat_adicionar("Vigília", _resposta_local(mensagem))
+        return
+    chat_adicionar("Vigília", "Pensando… (a IA roda em segundo plano)")
+    contexto = montar_pedido(
+        f"O jogador está conversando pelo chat da Vigília. Jogo escolhido: {jogo_nome or 'nenhum ainda'}.",
+        mensagem)
+    def rodar():
+        try:
+            if escolha == "Muse Code":
+                comando = [exe, "exec", contexto]
+            else:
+                arq = DADOS / "mcp.json"
+                arq.write_text(json.dumps(CONFIG), encoding="utf-8")
+                comando = [exe, "-p", contexto, "--mcp-config", str(arq),
+                           "--allowedTools", "mcp__vigilia"]
+            r = subprocess.run(comando, capture_output=True, text=True, timeout=600,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            resposta = (r.stdout or r.stderr or "A IA não respondeu.").strip()[-3000:]
+        except Exception as e:
+            resposta = f"Não consegui falar com a IA: {e}"
+        try:
+            app.after(0, chat_adicionar, "Vigília", resposta)
+        except Exception:
+            pass
+    import threading
+    threading.Thread(target=rodar, daemon=True).start()
 
 # ---------- janela principal ----------
 if not termos():
@@ -1147,7 +1263,17 @@ linha(c_conexao, ("Ligar no Claude Desktop", ligar_claude),
 linha(c_conexao, ("+ Adicionar outro conector", novo_conector))
 
 c_agendar = cartao(dire, "3 · Agendar")
-botao(c_agendar, "▶  Agendar tarefa", agendar, ROXO, FUNDO, fonte=12).pack(fill="x", pady=2)
+q_inicio = tk.Frame(c_agendar, bg=CARTAO)
+q_inicio.pack(fill="x", pady=2)
+botao(q_inicio, "▶ INICIAR agora", iniciar_agora, VERDE, FUNDO, fonte=12).pack(
+    side="left", expand=True, fill="x", padx=2)
+botao(q_inicio, "🕐 AGENDAR", agendar, ROXO, FUNDO, fonte=12).pack(
+    side="left", expand=True, fill="x", padx=2)
+terminar_se_faltar_pouco = tk.BooleanVar(value=True)
+tk.Checkbutton(c_agendar, text="Se faltar pouco, terminar a missão antes de sair",
+               variable=terminar_se_faltar_pouco, bg=CARTAO, fg=TEXTO,
+               selectcolor=CARTAO2, activebackground=CARTAO, activeforeground=TEXTO,
+               font=("Segoe UI", 9)).pack(anchor="w", pady=(6, 0))
 linha(c_agendar, ("⏹ Parar", parar), ("Ver registro", ver_log))
 rotulo_controle = tk.Label(c_agendar, text="Pronta — ninguém jogando ainda", bg=CARTAO,
                            fg=MUTED, font=("Segoe UI", 10, "bold"))
@@ -1168,6 +1294,21 @@ barra_prog = ttk.Progressbar(c_agendar, style="Vigilia.Horizontal.TProgressbar",
                              maximum=100, value=0)
 barra_prog.pack(fill="x", pady=(0, 2))
 linha(c_agendar, ("Mostrar/ocultar barrinha", alternar_hotbar))
+
+c_chat = cartao(esq, "💬 Chat com a IA",
+                "Mande mensagem direto aqui. A IA responde neste chat e roda em "
+                "segundo plano, sem abrir janela dela.")
+chat_caixa = tk.Text(c_chat, height=8, wrap="word", padx=10, pady=8,
+                     state="disabled", **CAMPO)
+chat_caixa.pack(fill="x")
+q_chat = tk.Frame(c_chat, bg=CARTAO)
+q_chat.pack(fill="x", pady=(8, 0))
+chat_entry = tk.Entry(q_chat, **CAMPO)
+chat_entry.pack(side="left", fill="x", expand=True, ipady=6)
+chat_entry.bind("<Return>", chat_enviar)
+botao(q_chat, "Enviar", chat_enviar, ROXO, FUNDO).pack(side="left", padx=(8, 0))
+chat_adicionar("Vigília", "Oi! Escolha o jogo na pasta, me diga o que fazer "
+                          "e clique em INICIAR — ou converse comigo aqui.")
 
 c_hist = cartao(dire, "Histórico e favoritos", "1 clique reaplica a tarefa.")
 caixa_historico = tk.Frame(c_hist, bg=CARTAO)
@@ -1248,7 +1389,7 @@ def balancar(n=0):
 app.protocol("WM_DELETE_WINDOW",
              lambda: (salvar_autosave(incompleta=not proc and not inicio),
                       parar(), app.destroy()))
-for funcao in (surgir, balancar, criar_hotbar):
+for funcao in (surgir, balancar):
     try:
         funcao()
     except Exception:
