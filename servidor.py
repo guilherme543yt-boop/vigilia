@@ -1,5 +1,5 @@
 """Conector MCP: deixa uma IA ver e controlar UMA janela de jogo (Windows)."""
-import ctypes, io, math, os, random, sys, threading, time
+import ctypes, io, json, math, os, random, sys, threading, time
 from pathlib import Path
 
 import mss, pyautogui, pygetwindow as gw
@@ -12,12 +12,37 @@ except Exception:
     pass
 
 PASTA = Path(sys.executable if getattr(sys, "frozen", False) else __file__).parent
-ACEITE = Path(os.getenv("APPDATA", str(Path.home()))) / "Vigilia" / "termos_v2"
+DADOS = Path(os.getenv("APPDATA", str(Path.home()))) / "Vigilia"
+ACEITE = DADOS / "termos_v2"
+SELECAO = DADOS / "jogo_selecionado.json"  # gravado pelo app ao escolher o jogo
+LINK_VIDEO_TUTORIAL = ""  # TODO Guilherme: colar aqui o link do vídeo tutorial quando gravar
+
+# Prompt escondido: a IA vê isto ao conectar. O app só seleciona pasta/jogo;
+# iniciar o jogo e jogar é com a IA, conversando no Claude mesmo.
+INSTRUCOES = (
+    "Você é a ajudante da Vigília. O usuário já escolheu a pasta e o jogo no "
+    "app Vigília; o resto é com você. Comece chamando jogo_selecionado pra saber "
+    "qual jogo é, depois abrir_jogo pra abrir ele, espere carregar, use "
+    "ver_tela/clicar/apertar pra jogar e cumprir o que o usuário pedir "
+    "(farm, missões, upar nível...).\n"
+    "REGRAS — aja como humano: entre no jogo, ande normalmente (inclusive "
+    "girar 360 nos jogos que permitem), espere entre ações como uma pessoa. "
+    "Nada de teleporte de mouse nem movimentos secos: o conector já move o "
+    "mouse em curva suave com cursor roxo visível.\n"
+    "Veja o inventário e pegue antes os itens essenciais. Se travar, procure "
+    "outra saída; se não der, pare e conte ao usuário. Não compre nem troque "
+    "nada. Nada de cheat, adm ou vantagem fora do jogo: se pedirem algo "
+    "impossível, explique por que não dá e ofereça o que você pode fazer "
+    "(farm, missões, ajudar em outra coisa).\n"
+    "Ao terminar, use parar e conte o que fez e o que não fez."
+    + (f"\nVídeo tutorial da Vigília: {LINK_VIDEO_TUTORIAL}"
+       if LINK_VIDEO_TUTORIAL else "\n(Vídeo tutorial ainda não publicado.)")
+)
 LIMITE = int(os.getenv("LIMITE_MINUTOS", "480")) * 60
 TECLAS = {"enter", "esc", "space", "tab", "up", "down", "left", "right",
           *"abcdefghijklmnopqrstuvwxyz0123456789"}
 pyautogui.FAILSAFE = True  # mouse no canto da tela = parar
-mcp = FastMCP("vigilia")
+mcp = FastMCP("vigilia", instructions=INSTRUCOES)
 estado = {"janela": None, "inicio": 0.0, "parado": False, "clicando": 0.0}
 
 # ---------- cursor roxo visível + movimento humano ----------
@@ -116,6 +141,67 @@ def agir(funcao, *args, **kw):
         estado["parado"] = True
         raise RuntimeError("Parada de emergência acionada pelo usuário.")
     return "ok"
+
+
+def _ler_selecao():
+    try:
+        return json.loads(SELECAO.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+@mcp.tool()
+def jogo_selecionado() -> str:
+    """Jogo que o usuário escolheu no app Vigília (pasta, nome e caminho).
+    Chame isto primeiro, antes de abrir o jogo."""
+    if not ACEITE.exists():
+        raise RuntimeError("Termos não aceitos. Abra o Vigilia.exe primeiro.")
+    sel = _ler_selecao()
+    if not sel.get("caminho"):
+        return ("Nenhum jogo escolhido ainda. Peça ao usuário pra abrir o app "
+                "Vigília, escolher a pasta de jogos e clicar num jogo da lista.")
+    return (f"Jogo escolhido: {sel.get('jogo', '?')}\n"
+            f"Pasta: {sel.get('pasta', '?')}\n"
+            f"Caminho: {sel['caminho']}\n"
+            "Use abrir_jogo pra abrir ele.")
+
+@mcp.tool()
+def abrir_jogo() -> str:
+    """Abre o jogo escolhido no app Vigília e já deixa a janela dele pronta
+    pra ver_tela/clicar. Espere o jogo carregar antes de agir."""
+    if not ACEITE.exists():
+        raise RuntimeError("Termos não aceitos. Abra o Vigilia.exe primeiro.")
+    if estado["parado"]:
+        raise RuntimeError("Parado. Feche e reabra o conector para recomeçar.")
+    sel = _ler_selecao()
+    caminho = sel.get("caminho", "")
+    if not caminho or not Path(caminho).exists():
+        raise RuntimeError("Nenhum jogo válido escolhido. Peça ao usuário pra "
+                           "escolher a pasta e o jogo no app Vigília.")
+    antes = {w.title for w in gw.getAllWindows() if w.title.strip()}
+    os.startfile(caminho)
+    ligar_cursor()
+    nome = (sel.get("jogo") or "").lower()
+    # espera a janela do jogo aparecer (até ~30s), sem travar pra sempre
+    for _ in range(30):
+        time.sleep(1)
+        novas = [w for w in gw.getAllWindows()
+                 if w.title.strip() and w.title not in antes
+                 and w.title not in ("Vigília", "Program Manager")]
+        alvo = next((w for w in novas if nome and nome.split()[0] in w.title.lower()),
+                    novas[0] if novas else None)
+        if alvo is not None:
+            estado.update(janela=alvo, inicio=time.time())
+            try:
+                alvo.activate()
+            except gw.PyGetWindowException:
+                pass
+            return (f"Jogo aberto: {sel.get('jogo', '?')} "
+                    f"(janela “{alvo.title}”). Espere carregar, use ver_tela "
+                    "e jogue como humano. Ao terminar, use parar e conte o "
+                    "que fez e o que não fez.")
+    return (f"Abri {sel.get('jogo', 'o jogo')}, mas a janela ainda não "
+            "apareceu. Espere um pouco, use listar_janelas e escolher_jogo "
+            "com o título da janela do jogo.")
 
 @mcp.tool()
 def listar_janelas() -> list[str]:
