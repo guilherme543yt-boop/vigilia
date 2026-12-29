@@ -28,6 +28,8 @@ pausado_desde = None
 restante_pausado = None        # tempo que faltava p/ começar, quando pausado
 _save_job = None
 _ultimo_snapshot = None
+estimativa_min = None   # estimativa (min) de quanto a IA vai demorar
+inicio_real = None      # quando a IA começou de verdade
 
 def acordado(ligar):
     ctypes.windll.kernel32.SetThreadExecutionState(0x80000003 if ligar else 0x80000000)
@@ -472,40 +474,82 @@ def devolver_controle():
     atualizar_botoes_controle()
 
 
+def parse_duracao(texto):
+    """Tempo livre: aceita 90, 45min, 2h, 1h30, 1:30. Devolve timedelta ou None."""
+    t = normalizar(str(texto)).replace(" ", "")
+    m = re.fullmatch(r"(\d+):(\d{1,2})", t)
+    if m:
+        return dt.timedelta(hours=int(m.group(1)), minutes=int(m.group(2)))
+    m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)(?:min|m)?)?", t)
+    if m and (m.group(1) or m.group(2)):
+        total = int(m.group(1) or 0) * 60 + int(m.group(2) or 0)
+        if total > 0:
+            return dt.timedelta(minutes=total)
+    return None
+
+def estimar_minutos(texto_tarefa, limite_min):
+    """Chute honesto pelo tamanho/complexidade do pedido, limitado ao tempo máximo."""
+    palavras = len(texto_tarefa.split())
+    base = 5 + palavras * 0.6
+    if any(k in normalizar(texto_tarefa) for k in
+           ("missao", "farm", "grind", "nivel", "level", "complet", "todos", "todas")):
+        base *= 1.8
+    return max(2, min(round(base), limite_min))
+
+def texto_estimativa():
+    agora = dt.datetime.now()
+    if controle_usuario:
+        return "⏸ Pausado por você"
+    if proc and estimativa_min and inicio_real:
+        decorrido = (agora - inicio_real).total_seconds() / 60
+        resta_est = max(estimativa_min - decorrido, 1)
+        if fim:
+            resta_est = min(resta_est, max((fim - agora).total_seconds() / 60, 0))
+        return f"⏱ Estimativa: ~{round(resta_est)} min pra terminar"
+    if inicio and estimativa_min:
+        return f"⏱ Estimativa: ~{estimativa_min} min de tarefa"
+    if estimativa_min:
+        return f"⏱ Estimativa: ~{estimativa_min} min"
+    return "⏱ Estimativa: aparece ao agendar"
+
 def agendar():
-    global inicio, fim, pedido, ia_atual
+    global inicio, fim, pedido, ia_atual, estimativa_min
     if inicio or proc:
         return status.set("Já existe uma tarefa. Pare antes.")
     jogo, texto = achar_jogo(), tarefa.get("1.0", "end").strip()
     try:
         agora = quando = dt.datetime.now()
-        duracao = dt.timedelta(minutes=int(minutos.get()))
+        duracao = parse_duracao(minutos.get())
+        if duracao is None:
+            raise ValueError
         if hora.get().strip().lower() != "agora":
             h = dt.datetime.strptime(hora.get().strip(), "%H:%M")
             quando = agora.replace(hour=h.hour, minute=h.minute, second=0, microsecond=0)
             if quando < agora:
                 quando += dt.timedelta(days=1)
     except ValueError:
-        return status.set("Use 'agora' ou HH:MM, e minutos em número.")
+        return status.set("Horário: agora ou HH:MM. Tempo livre: ex. 90, 45min, 1h30, 2h.")
     if not jogo or not texto:
         return status.set("Escolha o jogo, e escreva a tarefa.")
     salvar_autosave(incompleta=False)
     registrar_historico()
     inicio, fim, ia_atual = quando, quando + duracao, ia.get()
+    estimativa_min = estimar_minutos(texto, duracao.total_seconds() / 60)
     pedido = (f"Use o conector vigilia. Escolha a janela com título: {jogo}. Pesquise um guia atual. "
               f"Veja o inventário e pegue antes os itens essenciais. Se travar, procure outra saída; "
               f"se não der, pare. Não compre nem troque nada. Tarefa: {texto}. Ao terminar, use parar.")
     acordado(True)
-    status.set(f"Começa {inicio:%d/%m %H:%M}. Para no máximo {fim:%H:%M}.")
+    status.set(f"Começa {inicio:%d/%m %H:%M}. Para no máximo {fim:%H:%M}. "
+               f"Estimativa da IA: ~{estimativa_min} min.")
 
 def parar(motivo="Parado.", concluir=False):
-    global proc, inicio, controle_usuario, pausado_desde, restante_pausado
+    global proc, inicio, controle_usuario, pausado_desde, restante_pausado, inicio_real
     if proc and proc.poll() is None:
         if controle_usuario:
             _suspender_arvore(proc.pid, retomar=True)  # processo pausado não morre
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
                        creationflags=subprocess.CREATE_NO_WINDOW)
-    proc = inicio = None
+    proc = inicio = inicio_real = None
     controle_usuario = False
     pausado_desde = restante_pausado = None
     acordado(False)
@@ -520,7 +564,8 @@ def parar(motivo="Parado.", concluir=False):
     atualizar_progresso()
 
 def iniciar():
-    global proc, inicio
+    global proc, inicio, inicio_real
+    inicio_real = dt.datetime.now()
     if ia_atual == "Lembrete (grátis)":
         app.clipboard_clear()
         app.clipboard_append(pedido)
@@ -569,6 +614,11 @@ def atualizar_progresso():
             texto_prog.set("")
     except (NameError, tk.TclError):
         pass
+    try:
+        rotulo_estimativa.config(text=texto_estimativa())
+    except (NameError, tk.TclError):
+        pass
+    atualizar_hotbar()
 
 def relogio():
     global _ultimo_snapshot
@@ -659,7 +709,7 @@ hora = tk.Entry(pai, **CAMPO)
 hora.insert(0, "agora")
 hora.pack(fill="x", ipady=3)
 linha(*[(h, lambda h=h: por(hora, h)) for h in ("agora", "02:00", "03:00", "12:00")])
-rotulo("Tempo máximo (minutos)")
+rotulo("Tempo máximo — livre (ex.: 90, 45min, 1h30, 2h)")
 minutos = tk.Entry(pai, **CAMPO)
 minutos.insert(0, "60")
 minutos.pack(fill="x", ipady=3)
@@ -682,6 +732,9 @@ btn_assumir = botao(q_controle, "✋ Assumir o controle", assumir_controle, "#ff
 btn_assumir.pack(side="left", expand=True, fill="x", padx=2)
 btn_devolver = botao(q_controle, "↩ Devolver o controle", devolver_controle, "#5dffa5", FUNDO)
 btn_devolver.pack(side="left", expand=True, fill="x", padx=2)
+rotulo_estimativa = tk.Label(pai, text=texto_estimativa(), bg=FUNDO, fg="#cfc6ff",
+                             font=("Segoe UI", 10, "bold"))
+rotulo_estimativa.pack(anchor="w", pady=(4, 0))
 texto_prog = tk.StringVar(value="")
 tk.Label(pai, textvariable=texto_prog, bg=FUNDO, fg=TEXTO,
          font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(6, 2))
@@ -693,7 +746,7 @@ barra_prog.pack(fill="x", pady=(0, 4))
 rotulo("Conectores")
 linha(("Ligar no Claude Desktop", ligar_claude), ("Copiar configuração", copiar))
 linha(("+ Adicionar outro conector", novo_conector))
-linha(("Testar conector / IA", testar_conector))
+linha(("Testar conector / IA", testar_conector), ("Mostrar/ocultar barrinha", alternar_hotbar))
 rotulo("Histórico e favoritos (1 clique reaplica)")
 caixa_historico = tk.Frame(pai, bg=FUNDO)
 caixa_historico.pack(fill="x")
@@ -720,6 +773,110 @@ _ultimo_snapshot = snapshot_campos()
 mostrar_resultados()
 mostrar_historico()
 atualizar_botoes_controle()
+
+# ---------- barrinha flutuante estilo Game Bar (só a parte de cima) ----------
+hotbar = None
+hotbar_extra = None
+hotbar_rotulos = {}
+
+def _botao_redondo(pai, simbolo, acao, cor="#262a45"):
+    c = tk.Canvas(pai, width=38, height=38, bg="#14162a", highlightthickness=0, cursor="hand2")
+    circulo = c.create_oval(2, 2, 36, 36, fill=cor, outline="")
+    c.create_text(19, 19, text=simbolo, fill=TEXTO, font=("Segoe UI", 13, "bold"))
+    c.bind("<Button-1>", lambda e: acao())
+    c.bind("<Enter>", lambda e: c.itemconfig(circulo, fill=ROXO))
+    c.bind("<Leave>", lambda e: c.itemconfig(circulo, fill=cor))
+    c.pack(side="left", padx=3, pady=5)
+    return c
+
+def criar_hotbar():
+    """Barrinha escura flutuante no topo, sempre visível, sem roubar o foco.
+    Detalhes extras ficam escondidos até clicar no ⓘ."""
+    global hotbar, hotbar_extra
+    hotbar = tk.Toplevel(app)
+    hotbar.overrideredirect(True)
+    hotbar.attributes("-topmost", True)
+    try:
+        hotbar.attributes("-alpha", 0.94)
+    except tk.TclError:
+        pass
+    hotbar.configure(bg="#14162a")
+    largura = 560
+    x = max((hotbar.winfo_screenwidth() - largura) // 2, 0)
+    hotbar.geometry(f"{largura}x48+{x}+8")
+    barra = tk.Frame(hotbar, bg="#14162a")
+    barra.pack(fill="x")
+    # pena mini
+    mini = tk.Canvas(barra, width=34, height=38, bg="#14162a", highlightthickness=0)
+    mini.pack(side="left", padx=(10, 2), pady=5)
+    mini.create_polygon(17, 3, 25, 10, 26, 20, 20, 30, 15, 32, 9, 24, 9, 13,
+                        smooth=True, fill=ROXO, outline="")
+    mini.create_line(17, 5, 18, 20, 14, 36, fill="#efeaff", width=2, smooth=True)
+    hotbar_rotulos["pena"] = mini
+    hotbar_rotulos["relogio"] = tk.Label(barra, text="--:--", bg="#14162a", fg=TEXTO,
+                                         font=("Segoe UI", 13, "bold"))
+    hotbar_rotulos["relogio"].pack(side="left", padx=6)
+    hotbar_rotulos["estimativa"] = tk.Label(barra, text="", bg="#14162a", fg="#cfc6ff",
+                                            font=("Segoe UI", 10, "bold"))
+    hotbar_rotulos["estimativa"].pack(side="left", padx=4)
+    _botao_redondo(barra, "✋", assumir_controle, "#4a3a1a")
+    _botao_redondo(barra, "↩", devolver_controle, "#1d4030")
+    _botao_redondo(barra, "⏹", lambda: parar("Parado pela barrinha."), "#4a2230")
+    _botao_redondo(barra, "ⓘ", alternar_extra_hotbar)
+    _botao_redondo(barra, "▾", lambda: app.deiconify() or app.lift())
+    # arrastar a barrinha pela parte vazia
+    arrasto = {}
+    def pegar(e):
+        arrasto["x"], arrasto["y"] = e.x_root - hotbar.winfo_x(), e.y_root - hotbar.winfo_y()
+    def mover(e):
+        hotbar.geometry(f"+{e.x_root - arrasto['x']}+{e.y_root - arrasto['y']}")
+    for w in (barra, hotbar_rotulos["relogio"], hotbar_rotulos["estimativa"]):
+        w.bind("<Button-1>", pegar)
+        w.bind("<B1-Motion>", mover)
+    # painel extra OPCIONAL (escondido; só abre no ⓘ)
+    hotbar_extra = tk.Frame(hotbar, bg="#14162a", padx=14, pady=8)
+    hotbar_rotulos["extra"] = tk.Label(hotbar_extra, text="", bg="#14162a", fg=TEXTO,
+                                       font=("Segoe UI", 10), justify="left", anchor="w")
+    hotbar_rotulos["extra"].pack(fill="x")
+    atualizar_hotbar()
+
+def alternar_extra_hotbar():
+    if hotbar_extra is None:
+        return
+    if hotbar_extra.winfo_ismapped():
+        hotbar_extra.pack_forget()
+        hotbar.geometry(f"{hotbar.winfo_width()}x48")
+    else:
+        hotbar_extra.pack(fill="x")
+        hotbar.geometry(f"{hotbar.winfo_width()}x118")
+    atualizar_hotbar()
+
+def alternar_hotbar():
+    if hotbar is None:
+        criar_hotbar()
+    elif hotbar.winfo_ismapped():
+        hotbar.withdraw()
+    else:
+        hotbar.deiconify()
+        hotbar.attributes("-topmost", True)
+
+def atualizar_hotbar():
+    if hotbar is None or not hotbar.winfo_exists():
+        return
+    try:
+        hotbar_rotulos["relogio"].config(text=dt.datetime.now().strftime("%H:%M"))
+        hotbar_rotulos["estimativa"].config(text=texto_estimativa())
+        estado = ("✋ Você no controle" if controle_usuario else
+                  "🤖 IA no controle" if proc else
+                  "🕐 Agendada" if inicio else "Pronta")
+        hotbar_rotulos["extra"].config(text=(
+            f"{estado}\n{status.get()}\n"
+            f"Jogo: {lista.get() or '—'}  •  IA: {ia.get()}  •  "
+            f"Emergência: mouse no canto da tela"))
+        hotbar.attributes("-topmost", True)
+    except (NameError, tk.TclError):
+        pass
+
 
 def surgir(a=0.0):
     app.attributes("-alpha", min(a, 1.0))
@@ -751,6 +908,7 @@ def balancar(n=0):
 app.protocol("WM_DELETE_WINDOW", lambda: (salvar_autosave(incompleta=not proc and not inicio), parar(), app.destroy()))
 surgir()
 balancar()
+criar_hotbar()
 app.state("zoomed")
 relogio()
 app.mainloop()
