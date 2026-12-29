@@ -1,6 +1,6 @@
 import ctypes, datetime as dt, json, os, re, shutil, subprocess, sys
 import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from pathlib import Path
 import math, unicodedata
 import pygetwindow as gw
@@ -12,7 +12,6 @@ DADOS = Path(os.getenv("APPDATA", str(Path.home()))) / "Vigilia"
 DADOS.mkdir(parents=True, exist_ok=True)
 ACEITE, PREFS = DADOS / "termos_v2", DADOS / "preferencias.json"
 
-# ---------- captura de erro: nunca fechar calado ----------
 def _registrar_erro(tipo, valor, tb):
     import traceback
     texto = "".join(traceback.format_exception(tipo, valor, tb))
@@ -32,7 +31,19 @@ def _registrar_erro(tipo, valor, tb):
         pass
 sys.excepthook = _registrar_erro
 
-FUNDO, CARTAO, TEXTO, ROXO = "#0e1020", "#1a1d33", "#eeeeff", "#8b7bff"
+FUNDO = "#0b0d1c"
+CARTAO = "#171a30"
+CARTAO2 = "#1e2242"
+CAMPO_BG = "#101328"
+TEXTO = "#f2f2ff"
+MUTED = "#a3a7cf"
+ROXO = "#8b7bff"
+ROXO_CLARO = "#b9afff"
+VERDE = "#43e08a"
+VERMELHO = "#ff6473"
+AMARELO = "#ffb84d"
+BORDA = "#2c3060"
+
 CONECTOR = ({"command": sys.executable, "args": ["--conector"]} if CONGELADO
             else {"command": sys.executable, "args": [str(PASTA / "app.py"), "--conector"]})
 CONFIG = {"mcpServers": {"vigilia": {**CONECTOR, "env": {"LIMITE_MINUTOS": "480"}}}}
@@ -40,60 +51,210 @@ if "--conector" in sys.argv:
     import servidor
     servidor.mcp.run()
     sys.exit()
+
 nomes = {}
 proc = inicio = fim = None
 pedido = ia_atual = ""
-jogo_selecionado = ""          # título real da janela clicada na lista
-controle_usuario = False       # True = você assumiu; IA pausada
+jogo_selecionado = ""        # título real da janela (modo janela aberta)
+jogo_arquivo = ""            # caminho do atalho/exe escolhido na pasta
+jogo_nome = ""               # nome bonito do jogo escolhido
+controle_usuario = False
 pausado_desde = None
-restante_pausado = None        # tempo que faltava p/ começar, quando pausado
+restante_pausado = None
 _save_job = None
 _ultimo_snapshot = None
-estimativa_min = None   # estimativa (min) de quanto a IA vai demorar
-inicio_real = None      # quando a IA começou de verdade
+estimativa_min = None
+inicio_real = None
+EXTENSOES_JOGO = {".lnk", ".exe", ".bat", ".cmd", ".url"}
 
 def acordado(ligar):
-    ctypes.windll.kernel32.SetThreadExecutionState(0x80000003 if ligar else 0x80000000)
+    try:
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000003 if ligar else 0x80000000)
+    except Exception:
+        pass
 
 def termos():
-    """Mostra os termos uma única vez. Recusou, o app fecha."""
     if ACEITE.exists():
         return True
     j = tk.Tk()
     j.title("Vigília - Termos de uso")
-    j.configure(bg=FUNDO, padx=20, pady=16)
-    caixa = tk.Text(j, width=64, height=20, wrap="word", bg=CARTAO, fg=TEXTO, relief="flat", padx=12, pady=10)
+    j.configure(bg=FUNDO, padx=24, pady=20)
+    tk.Label(j, text="Termos de uso", bg=FUNDO, fg=TEXTO,
+             font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(0, 10))
+    caixa = tk.Text(j, width=64, height=20, wrap="word", bg=CARTAO, fg=TEXTO,
+                    relief="flat", padx=14, pady=12, font=("Segoe UI", 10))
     try:
         texto_termos = (AQUI / "TERMOS.md").read_text(encoding="utf-8")
     except OSError:
-        texto_termos = "Termos de uso da Vigilia: bots em jogos online podem causar banimento. Use por sua conta e risco."
+        texto_termos = ("Termos de uso da Vigilia: bots em jogos online podem "
+                        "causar banimento. Use por sua conta e risco.")
     caixa.insert("1.0", texto_termos.replace("**", "").replace("# ", ""))
     caixa.config(state="disabled")
     caixa.pack()
     li, ok = tk.BooleanVar(), []
-    aceitar = tk.Button(j, text="Aceitar e abrir", state="disabled", bg=ROXO, fg=FUNDO, relief="flat", pady=6,
-                        command=lambda: (ACEITE.write_text("aceito", encoding="utf-8"), ok.append(1), j.destroy()))
-    tk.Checkbutton(j, text="Li e concordo com os termos", variable=li, bg=FUNDO, fg=TEXTO, selectcolor=CARTAO,
-                   command=lambda: aceitar.config(state="normal" if li.get() else "disabled")).pack(pady=8)
+    aceitar = tk.Button(j, text="Aceitar e abrir", state="disabled", bg=ROXO, fg=FUNDO,
+                        relief="flat", pady=8, font=("Segoe UI", 10, "bold"), cursor="hand2",
+                        command=lambda: (ACEITE.write_text("aceito", encoding="utf-8"),
+                                         ok.append(1), j.destroy()))
+    tk.Checkbutton(j, text="Li e concordo com os termos", variable=li, bg=FUNDO, fg=TEXTO,
+                   selectcolor=CARTAO, activebackground=FUNDO, activeforeground=TEXTO,
+                   font=("Segoe UI", 10),
+                   command=lambda: aceitar.config(state="normal" if li.get() else "disabled")).pack(pady=10)
     aceitar.pack(fill="x")
-    tk.Button(j, text="Recusar e fechar", command=j.destroy, bg=CARTAO, fg=TEXTO, relief="flat").pack(fill="x", pady=4)
+    tk.Button(j, text="Recusar e fechar", command=j.destroy, bg=CARTAO, fg=TEXTO,
+              relief="flat", pady=6, cursor="hand2").pack(fill="x", pady=4)
     j.mainloop()
     return bool(ok)
 
-def nome(titulo):
-    limpo = re.sub(r"(https?://|www\.)\S+", "", titulo).strip(" -|")
-    return limpo[:55] or "Janela sem nome"
-
 def normalizar(texto):
-    """Minúsculas e sem acentos, pra "roblox" achar "Roblox Player"."""
-    return "".join(c for c in unicodedata.normalize("NFKD", texto.lower())
+    return "".join(c for c in unicodedata.normalize("NFKD", str(texto).lower())
                    if not unicodedata.combining(c))
 
+def nome_limpo(titulo):
+    limpo = re.sub(r"(https?://|www\.)\S+", "", titulo).strip(" -|")
+    return limpo[:60] or "Janela sem nome"
+
+# ---------- pasta de jogos ----------
+def resolver_pasta(texto):
+    """Aceita caminho completo ou só o nome da pasta (procura nos lugares comuns)."""
+    texto = os.path.expandvars(str(texto).strip().strip('"'))
+    if not texto:
+        return None
+    p = Path(texto).expanduser()
+    if p.is_dir():
+        return p
+    alvo = normalizar(texto)
+    bases = [Path.home(), Path.home() / "Desktop", Path.home() / "Área de Trabalho",
+             Path.home() / "Documents", Path.home() / "Documentos",
+             Path.home() / "Downloads", PASTA]
+    for base in bases:
+        try:
+            if not base.is_dir():
+                continue
+            for filho in base.iterdir():
+                if filho.is_dir() and normalizar(filho.name) == alvo:
+                    return filho
+        except OSError:
+            continue
+    return None
+
+def listar_jogos_pasta(pasta):
+    jogos = []
+    try:
+        itens = sorted(pasta.iterdir(), key=lambda x: x.name.lower())
+    except OSError:
+        return jogos
+    for item in itens:
+        try:
+            if item.is_file() and item.suffix.lower() in EXTENSOES_JOGO:
+                jogos.append({"nome": item.stem, "caminho": str(item),
+                              "tipo": item.suffix.lower().lstrip(".").upper()})
+        except OSError:
+            continue
+    return jogos
+
+CORES_ICONE = ["#8b7bff", "#3fd0c9", "#ff7ba9", "#ffb84d",
+               "#5dffa5", "#6db3ff", "#ff8a5c", "#c792ff"]
+
+def desenhar_icone(canvas, texto, bg):
+    cor = CORES_ICONE[sum(normalizar(texto).encode()) % len(CORES_ICONE)]
+    canvas.delete("all")
+    canvas.configure(bg=bg)
+    canvas.create_oval(2, 2, 30, 30, fill=cor, outline="")
+    canvas.create_text(16, 16, text=(normalizar(texto).strip()[:1] or "?").upper(),
+                       fill="#0b0d1c", font=("Segoe UI", 12, "bold"))
+
+def selecionar_arquivo(jogo):
+    global jogo_arquivo, jogo_nome, jogo_selecionado
+    jogo_arquivo, jogo_nome, jogo_selecionado = jogo["caminho"], jogo["nome"], ""
+    rotulo_jogo_escolhido.config(text=f"🎮 Jogo escolhido: {jogo_nome}", fg=VERDE)
+    status.set(f"Jogo escolhido: {jogo_nome}. Escreva a tarefa e clique em Agendar.")
+    mostrar_jogos_pasta()
+    agendar_autosave()
+
+def mostrar_jogos_pasta(*_):
+    try:
+        caixa = caixa_jogos
+    except NameError:
+        return
+    for w in caixa.winfo_children():
+        w.destroy()
+    texto = pasta_entry.get().strip()
+    if not texto:
+        tk.Label(caixa, text="Crie uma pasta com o nome que quiser, coloque dentro os "
+                             "atalhos dos jogos, e escolha a pasta aqui em cima.",
+                 bg=caixa["bg"], fg=MUTED, font=("Segoe UI", 9),
+                 wraplength=520, justify="left").pack(anchor="w", pady=4)
+        return
+    pasta = resolver_pasta(texto)
+    if pasta is None:
+        tk.Label(caixa, text="⚠ Pasta não encontrada. Confira o nome ou clique em "
+                             "“Escolher pasta” pra apontar direto.",
+                 bg=caixa["bg"], fg=AMARELO, font=("Segoe UI", 9),
+                 wraplength=520, justify="left").pack(anchor="w", pady=4)
+        return
+    jogos = listar_jogos_pasta(pasta)
+    if not jogos:
+        tk.Label(caixa, text=f"Pasta “{pasta.name}” achada, mas está vazia de jogos. "
+                             "Coloque atalhos (.lnk) ou executáveis (.exe) dentro dela.",
+                 bg=caixa["bg"], fg=AMARELO, font=("Segoe UI", 9),
+                 wraplength=520, justify="left").pack(anchor="w", pady=4)
+        return
+    tk.Label(caixa, text=f"Pasta “{pasta.name}” — {len(jogos)} jogo(s). Clique pra escolher:",
+             bg=caixa["bg"], fg=MUTED, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(2, 4))
+    for jogo in jogos[:12]:
+        escolhido = jogo["caminho"] == jogo_arquivo
+        fundo = CARTAO2 if escolhido else caixa["bg"]
+        linha_r = tk.Frame(caixa, bg=fundo, cursor="hand2",
+                           highlightbackground=VERDE if escolhido else BORDA,
+                           highlightthickness=1 if escolhido else 0)
+        linha_r.pack(fill="x", pady=2)
+        icone = tk.Canvas(linha_r, width=32, height=32, bg=fundo, highlightthickness=0)
+        icone.pack(side="left", padx=6, pady=3)
+        desenhar_icone(icone, jogo["nome"], fundo)
+        rot = tk.Label(linha_r, text=jogo["nome"], bg=fundo, fg=TEXTO,
+                       font=("Segoe UI", 11, "bold" if escolhido else "normal"), anchor="w")
+        rot.pack(side="left", fill="x", expand=True)
+        tipo = tk.Label(linha_r, text=("✔ escolhido" if escolhido else jogo["tipo"]),
+                        bg=fundo, fg=VERDE if escolhido else MUTED, font=("Segoe UI", 9, "bold"))
+        tipo.pack(side="right", padx=10)
+        for w in (linha_r, icone, rot, tipo):
+            w.bind("<Button-1>", lambda e, j=jogo: selecionar_arquivo(j))
+    if len(jogos) > 12:
+        tk.Label(caixa, text=f"… e mais {len(jogos) - 12} na pasta.",
+                 bg=caixa["bg"], fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w")
+
+def escolher_pasta():
+    inicial = resolver_pasta(pasta_entry.get()) or Path.home()
+    escolhida = filedialog.askdirectory(title="Escolha a pasta com os jogos",
+                                        initialdir=str(inicial))
+    if escolhida:
+        pasta_entry.delete(0, "end")
+        pasta_entry.insert(0, escolhida)
+        mostrar_jogos_pasta()
+        agendar_autosave()
+
+def abrir_jogo_escolhido():
+    if not jogo_arquivo:
+        return status.set("Escolha um jogo da pasta primeiro.")
+    try:
+        os.startfile(jogo_arquivo)
+        status.set(f"Abrindo {jogo_nome}… espere ele carregar.")
+        return True
+    except OSError as e:
+        status.set(f"Não consegui abrir {jogo_nome}: {e}")
+        return False
+
+# ---------- janela aberta (alternativa) ----------
 def coletar_janelas():
     nomes.clear()
-    for titulo in gw.getAllTitles():
-        if titulo.strip() and titulo != "Vigília" and titulo != "Program Manager":
-            n = nome(titulo)
+    try:
+        titulos = gw.getAllTitles()
+    except Exception:
+        titulos = []
+    for titulo in titulos:
+        if titulo.strip() and titulo not in ("Vigília", "Program Manager"):
+            n = nome_limpo(titulo)
             base, k = n, 2
             while n in nomes:
                 n = f"{base} ({k})"; k += 1
@@ -101,7 +262,6 @@ def coletar_janelas():
     return nomes
 
 def pontuar(busca, candidato):
-    """Quanto maior, melhor o casamento. -1 = não casa."""
     b, c = normalizar(busca).strip(), normalizar(candidato)
     if not b:
         return 0
@@ -114,77 +274,116 @@ def pontuar(busca, candidato):
     pedacos = b.split()
     if all(p in c for p in pedacos):
         return 40
-    if any(p in c for p in pedacos if len(p) > 2):
-        return 20
     return -1
 
-def resultados_busca(busca, limite=8):
-    coletar_janelas()
-    achados = [(pontuar(busca, n), n) for n in nomes]
-    achados = sorted((a for a in achados if a[0] >= 0), key=lambda a: (-a[0], a[1].lower()))
-    return [n for _, n in achados[:limite]]
-
-CORES_ICONE = ["#8b7bff", "#3fd0c9", "#ff7ba9", "#ffb84d", "#5dffa5", "#6db3ff", "#ff8a5c", "#c792ff"]
-
-def desenhar_icone(canvas, texto):
-    """Ícone da janela: inicial em círculo colorido (cor fixa por nome)."""
-    cor = CORES_ICONE[sum(normalizar(texto).encode()) % len(CORES_ICONE)]
-    canvas.delete("all")
-    canvas.create_oval(2, 2, 26, 26, fill=cor, outline="")
-    canvas.create_text(14, 14, text=(normalizar(texto).strip()[:1] or "?").upper(),
-                       fill="#0e1020", font=("Segoe UI", 11, "bold"))
-
-def selecionar_jogo(nome_exibido):
-    global jogo_selecionado
+def selecionar_janela(nome_exibido):
+    global jogo_selecionado, jogo_arquivo, jogo_nome
     jogo_selecionado = nomes.get(nome_exibido, "")
-    lista.delete(0, "end")
-    lista.insert(0, nome_exibido)
-    mostrar_resultados()
-    status.set(f"Jogo selecionado: {nome_exibido}")
+    jogo_arquivo, jogo_nome = "", nome_exibido
+    rotulo_jogo_escolhido.config(text=f"🎮 Jogo escolhido: {nome_exibido} (janela aberta)",
+                                 fg=VERDE)
+    status.set(f"Jogo escolhido: {nome_exibido}")
+    mostrar_janelas()
     agendar_autosave()
 
-def mostrar_resultados(*_):
-    """Lista clicável de janelas abaixo do campo, com ícone ao lado."""
+def mostrar_janelas(*_):
     try:
-        caixa = resultados
+        caixa = caixa_janelas
     except NameError:
         return
     for w in caixa.winfo_children():
         w.destroy()
-    busca = lista.get()
-    achados = resultados_busca(busca)
-    lista.config(values=achados)
+    coletar_janelas()
+    busca = janela_entry.get()
+    achados = sorted((n for n in nomes if pontuar(busca, n) >= 0),
+                     key=lambda n: (-pontuar(busca, n), n.lower()))[:6]
     if not achados:
-        tk.Label(caixa, text="Nenhuma janela achada — abra o jogo e digite de novo.",
-                 bg=caixa["bg"], fg="#ffb84d", font=("Segoe UI", 9)).pack(anchor="w", pady=2)
+        tk.Label(caixa, text="Nenhuma janela aberta achada.",
+                 bg=caixa["bg"], fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w")
         return
     for n in achados:
-        linha_r = tk.Frame(caixa, bg=CARTAO if nomes.get(n) == jogo_selecionado else caixa["bg"],
-                           cursor="hand2")
+        escolhido = nomes.get(n) == jogo_selecionado and jogo_selecionado
+        fundo = CARTAO2 if escolhido else caixa["bg"]
+        linha_r = tk.Frame(caixa, bg=fundo, cursor="hand2")
         linha_r.pack(fill="x", pady=1)
-        icone = tk.Canvas(linha_r, width=28, height=28, bg=linha_r["bg"], highlightthickness=0)
-        icone.pack(side="left", padx=4, pady=2)
-        desenhar_icone(icone, n)
-        rot = tk.Label(linha_r, text=n, bg=linha_r["bg"], fg=TEXTO,
-                       font=("Segoe UI", 10), anchor="w")
+        icone = tk.Canvas(linha_r, width=32, height=32, bg=fundo, highlightthickness=0)
+        icone.pack(side="left", padx=6, pady=2)
+        desenhar_icone(icone, n, fundo)
+        rot = tk.Label(linha_r, text=n, bg=fundo, fg=TEXTO, font=("Segoe UI", 10), anchor="w")
         rot.pack(side="left", fill="x", expand=True)
         for w in (linha_r, icone, rot):
-            w.bind("<Button-1>", lambda e, n=n: selecionar_jogo(n))
-            w.bind("<Enter>", lambda e, f=linha_r: f.config(bg=CARTAO))
-            w.bind("<Leave>", lambda e, f=linha_r, n=n:
-                   f.config(bg=CARTAO if nomes.get(n) == jogo_selecionado else caixa["bg"]))
+            w.bind("<Button-1>", lambda e, n=n: selecionar_janela(n))
 
-def atualizar_janelas(*_):
-    mostrar_resultados()
+def alternar_janelas():
+    if caixa_janelas_wrap.winfo_ismapped():
+        caixa_janelas_wrap.pack_forget()
+        btn_janelas.config(text="▸ Ou escolher uma janela já aberta")
+    else:
+        caixa_janelas_wrap.pack(fill="x", pady=(4, 0))
+        btn_janelas.config(text="▾ Janela já aberta (clique pra fechar)")
+        mostrar_janelas()
 
-def achar_jogo():
-    coletar_janelas()
-    digitado = lista.get().strip()
-    if jogo_selecionado and jogo_selecionado in nomes.values() and \
-            pontuar(digitado, nome(jogo_selecionado)) >= 40:
-        return jogo_selecionado
-    achados = resultados_busca(digitado, limite=1)
-    return nomes[achados[0]] if achados and digitado else ""
+# ---------- conexão com a IA ----------
+def pastas_claude():
+    loja = Path(os.getenv("LOCALAPPDATA", "")) / "Packages"
+    try:
+        achadas = [p / "LocalCache" / "Roaming" / "Claude" for p in loja.glob("Claude_*")]
+    except OSError:
+        achadas = []
+    return [Path(os.environ.get("APPDATA", "")) / "Claude", *achadas]
+
+def claude_desktop_conectado():
+    """True se a config do Claude Desktop tem a vigilia apontando pra um exe que existe."""
+    for pasta in pastas_claude():
+        arq = pasta / "claude_desktop_config.json"
+        try:
+            dados = json.loads(arq.read_text(encoding="utf-8-sig"))
+            conf = dados.get("mcpServers", {}).get("vigilia", {})
+            comando = conf.get("command", "")
+            if comando and Path(comando).exists():
+                return True, arq
+            if comando:
+                return False, arq  # gravado, mas o exe mudou de lugar
+        except (OSError, ValueError):
+            continue
+    return False, None
+
+def verificar_conexao():
+    """Retorna (estado, titulo, detalhe). estado: ok | aviso | erro."""
+    escolha = ia.get() if "ia" in globals() else "Lembrete (grátis)"
+    desktop_ok, arq = claude_desktop_conectado()
+    muse_exe = shutil.which("muse")
+    claude_exe = shutil.which("claude")
+    linhas = [
+        f"{'✔' if desktop_ok else '✘'} Claude Desktop: "
+        + ("conector Vigília gravado" if desktop_ok else "conector não gravado ainda"),
+        f"{'✔' if muse_exe else '✘'} Muse Code: "
+        + ("instalado" if muse_exe else "não encontrado neste PC"),
+        f"{'✔' if claude_exe else '✘'} Claude Code: "
+        + ("instalado" if claude_exe else "não encontrado neste PC"),
+    ]
+    detalhe = "\n".join(linhas)
+    if escolha == "Lembrete (grátis)":
+        return "aviso", "IA não conectada (modo Lembrete)", \
+            detalhe + "\nO Lembrete só copia o pedido — nenhuma IA joga sozinha."
+    if escolha == "Muse Code":
+        if muse_exe:
+            return "ok", "IA conectada: Muse Code", detalhe
+        return "erro", "IA não conectada: Muse Code não encontrado", detalhe
+    if claude_exe:
+        return "ok", "IA conectada: Claude Code", detalhe
+    return "erro", "IA não conectada: Claude Code não encontrado", detalhe
+
+def atualizar_status_conexao(*_):
+    try:
+        estado, titulo, detalhe = verificar_conexao()
+        cor = {"ok": VERDE, "aviso": AMARELO, "erro": VERMELHO}[estado]
+        ponto_conexao.delete("all")
+        ponto_conexao.create_oval(3, 3, 21, 21, fill=cor, outline="")
+        rotulo_conexao.config(text=titulo, fg=cor)
+        detalhe_conexao.config(text=detalhe)
+    except (NameError, tk.TclError):
+        pass
 
 def ver_log():
     arq = DADOS / "vigilia.log"
@@ -197,12 +396,7 @@ def copiar():
     app.clipboard_clear()
     app.clipboard_append(json.dumps(CONFIG, indent=2))
     status.set("Configuração copiada. Cole nos conectores MCP locais da sua IA.")
-
-def pastas_claude():
-    """Instalação comum e a da Microsoft Store usam pastas diferentes."""
-    loja = Path(os.getenv("LOCALAPPDATA", "")) / "Packages"
-    achadas = [p / "LocalCache" / "Roaming" / "Claude" for p in loja.glob("Claude_*")]
-    return [Path(os.environ["APPDATA"]) / "Claude", *achadas]
+    atualizar_status_conexao()
 
 def gravar_conector(novo):
     try:
@@ -214,9 +408,11 @@ def gravar_conector(novo):
             dados.setdefault("mcpServers", {}).update(novo)
             pasta.mkdir(parents=True, exist_ok=True)
             arq.write_text(json.dumps(dados, indent=2), encoding="utf-8")
-        status.set("Gravado. Saia do Claude pela bandeja (perto do relógio) e abra de novo.")
+        status.set("✔ Conector gravado no Claude Desktop. Saia do Claude pela bandeja "
+                   "(perto do relógio) e abra de novo pra ele enxergar a Vigília.")
     except (OSError, ValueError):
         status.set("Não consegui editar a configuração do Claude.")
+    atualizar_status_conexao()
 
 def ligar_claude():
     if messagebox.askyesno("Claude Desktop", "Adicionar a Vigília ao Claude Desktop?"):
@@ -236,6 +432,7 @@ TUTORIAIS = {
     "Muse": "Use o Muse Code (o chat do site não alcança o seu PC).\n1. Copiar configuração.\n2. Cadastre como conector MCP local.\n3. muse login.",
     "ChatGPT": "O site do ChatGPT não se liga a um conector local como este. Uma extensão de navegador está nos planos, ainda não existe.",
     "Gemini": "O site do Gemini não se liga a este conector. Programas que aceitam MCP local podem usar Copiar configuração (não testado).",
+    "Pasta de jogos": "1. Crie uma pasta com o nome que quiser (ex.: Meus Jogos).\n2. Coloque dentro os atalhos dos jogos que a IA vai upar pra você.\n3. No app, clique em Escolher pasta e aponte pra ela.\n4. Clique no jogo da lista, escreva a tarefa e agende.\n\nNa hora marcada, a Vigília abre o jogo e a IA assume.",
 }
 
 def ajuda():
@@ -243,12 +440,14 @@ def ajuda():
     painel.place(relx=0, rely=1, relwidth=1, relheight=1)
     miolo = tk.Frame(painel, bg=FUNDO)
     miolo.pack(expand=True)
-    tk.Label(miolo, text="Como conectar", bg=FUNDO, fg=TEXTO, font=("Segoe UI", 22, "bold")).pack(pady=(0, 16))
+    tk.Label(miolo, text="Como conectar", bg=FUNDO, fg=TEXTO,
+             font=("Segoe UI", 24, "bold")).pack(pady=(0, 16))
     barra = tk.Frame(miolo, bg=FUNDO)
     barra.pack()
-    cartao = tk.Frame(miolo, bg=CARTAO, padx=28, pady=20)
+    cartao = tk.Frame(miolo, bg=CARTAO, padx=28, pady=20,
+                      highlightbackground=BORDA, highlightthickness=1)
     cartao.pack(pady=14)
-    passos = tk.Frame(cartao, bg=CARTAO, width=520, height=230)
+    passos = tk.Frame(cartao, bg=CARTAO, width=560, height=250)
     passos.pack_propagate(False)
     passos.pack()
     abas = {}
@@ -261,12 +460,14 @@ def ajuda():
             w.destroy()
         for linha_texto in TUTORIAIS[escolha].split("\n"):
             if linha_texto:
-                tk.Label(passos, text=linha_texto, bg=CARTAO, fg=TEXTO, font=("Segoe UI", 11),
-                         wraplength=500, justify="left", anchor="w").pack(fill="x", pady=4)
+                tk.Label(passos, text=linha_texto, bg=CARTAO, fg=TEXTO,
+                         font=("Segoe UI", 11), wraplength=530, justify="left",
+                         anchor="w").pack(fill="x", pady=4)
 
     for nome_ia in TUTORIAIS:
-        abas[nome_ia] = tk.Button(barra, text=nome_ia, relief="flat", cursor="hand2", width=11, pady=6,
-                                  font=("Segoe UI", 10, "bold"), command=lambda n=nome_ia: mostrar(n))
+        abas[nome_ia] = tk.Button(barra, text=nome_ia, relief="flat", cursor="hand2",
+                                  width=13, pady=7, font=("Segoe UI", 10, "bold"),
+                                  command=lambda n=nome_ia: mostrar(n))
         abas[nome_ia].pack(side="left", padx=3)
 
     def deslizar(y, alvo, fim=None):
@@ -278,9 +479,10 @@ def ajuda():
             if fim:
                 fim()
 
-    tk.Button(miolo, text="← Voltar", relief="flat", cursor="hand2", bg=CARTAO, fg=TEXTO, padx=24, pady=6,
-              font=("Segoe UI", 10, "bold"), command=lambda: deslizar(0, 1, painel.destroy)).pack()
-    mostrar("Claude")
+    tk.Button(miolo, text="← Voltar", relief="flat", cursor="hand2", bg=CARTAO, fg=TEXTO,
+              padx=26, pady=7, font=("Segoe UI", 10, "bold"),
+              command=lambda: deslizar(0, 1, painel.destroy)).pack()
+    mostrar("Pasta de jogos")
     deslizar(1, 0)
 
 # ---------- autosave, histórico e favoritos ----------
@@ -291,7 +493,6 @@ def _ler_prefs():
         return {}
 
 def _gravar_prefs(dados):
-    """Escrita atômica: se o PC desligar no meio, o arquivo antigo sobrevive."""
     try:
         tmp = PREFS.with_suffix(".tmp")
         tmp.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
@@ -301,7 +502,9 @@ def _gravar_prefs(dados):
 
 def snapshot_campos():
     try:
-        return {"jogo": lista.get(), "tarefa": tarefa.get("1.0", "end").strip(),
+        return {"pasta": pasta_entry.get(), "jogo_arquivo": jogo_arquivo,
+                "jogo_nome": jogo_nome, "jogo": jogo_nome,
+                "tarefa": tarefa.get("1.0", "end").strip(),
                 "hora": hora.get(), "minutos": minutos.get(), "ia": ia.get()}
     except (NameError, tk.TclError):
         return None
@@ -319,7 +522,6 @@ def salvar_autosave(incompleta=True):
     _ultimo_snapshot = snap
 
 def agendar_autosave(*_):
-    """Salva ~0,6s depois de parar de digitar."""
     global _save_job
     try:
         if _save_job:
@@ -340,8 +542,15 @@ def registrar_historico():
     mostrar_historico()
 
 def aplicar_registro(reg):
-    if reg.get("jogo"):
-        lista.delete(0, "end"); lista.insert(0, reg["jogo"]); mostrar_resultados()
+    global jogo_arquivo, jogo_nome, jogo_selecionado
+    if reg.get("pasta"):
+        pasta_entry.delete(0, "end"); pasta_entry.insert(0, reg["pasta"])
+    jogo_arquivo = reg.get("jogo_arquivo", "")
+    jogo_nome = reg.get("jogo_nome") or reg.get("jogo", "")
+    jogo_selecionado = ""
+    if jogo_nome:
+        rotulo_jogo_escolhido.config(text=f"🎮 Jogo escolhido: {jogo_nome}", fg=VERDE)
+    mostrar_jogos_pasta()
     modelo(reg.get("tarefa", ""))
     if reg.get("hora"):
         por(hora, reg["hora"])
@@ -349,7 +558,8 @@ def aplicar_registro(reg):
         por(minutos, reg["minutos"])
     if reg.get("ia") in ia["values"]:
         ia.set(reg["ia"])
-    status.set("Tarefa reaplicada do histórico/favoritos. Confira e clique em Agendar.")
+        atualizar_status_conexao()
+    status.set("Tarefa reaplicada. Confira e clique em Agendar.")
     agendar_autosave()
 
 def mostrar_historico():
@@ -363,16 +573,16 @@ def mostrar_historico():
     itens = [("★ ", f) for f in dados.get("favoritos", [])] + \
             [("", h) for h in dados.get("historico", [])]
     if not itens:
-        tk.Label(caixa, text="Nenhuma tarefa ainda.", bg=caixa["bg"], fg="#9a9ec7",
+        tk.Label(caixa, text="Nenhuma tarefa ainda.", bg=caixa["bg"], fg=MUTED,
                  font=("Segoe UI", 9)).pack(anchor="w")
         return
     for prefixo, reg in itens[:8]:
-        texto = f"{prefixo}{reg.get('jogo', '')} — {reg.get('tarefa', '')}"[:64]
+        texto = f"{prefixo}{reg.get('jogo_nome') or reg.get('jogo', '')} — {reg.get('tarefa', '')}"[:66]
         b = tk.Button(caixa, text=texto, anchor="w", relief="flat", cursor="hand2",
                       bg=caixa["bg"], fg=TEXTO, font=("Segoe UI", 9),
                       command=lambda r=reg: aplicar_registro(r))
         b.pack(fill="x", pady=1)
-        b.bind("<Enter>", lambda e, b=b: b.config(bg=CARTAO))
+        b.bind("<Enter>", lambda e, b=b: b.config(bg=CARTAO2))
         b.bind("<Leave>", lambda e, b=b: b.config(bg=caixa["bg"]))
 
 def favoritar():
@@ -388,27 +598,16 @@ def favoritar():
     status.set("★ Favorito salvo — fica no topo da lista, 1 clique pra reaplicar.")
 
 def limpar_tarefa():
+    global jogo_arquivo, jogo_nome, jogo_selecionado
     modelo("")
-    lista.delete(0, "end")
-    mostrar_resultados()
+    jogo_arquivo = jogo_nome = jogo_selecionado = ""
+    rotulo_jogo_escolhido.config(text="Nenhum jogo escolhido ainda", fg=MUTED)
+    mostrar_jogos_pasta()
     status.set("Campos limpos.")
     agendar_autosave()
 
-def testar_conector():
-    """Confere se a IA escolhida existe neste PC, sem rodar nada."""
-    escolha = ia.get()
-    if escolha == "Lembrete (grátis)":
-        return status.set("✔ Lembrete não precisa instalar nada — funciona sempre.")
-    exe = shutil.which("muse" if escolha == "Muse Code" else "claude")
-    if exe:
-        status.set(f"✔ {escolha} encontrado neste PC: {exe}")
-    else:
-        status.set(f"✘ {escolha} não encontrado neste PC. Instale e faça login, "
-                   "ou use o Lembrete (grátis).")
-
 # ---------- assumir / devolver o controle ----------
 def _pids_filhos(pid):
-    """PIDs filhos via snapshot do Windows (sem dependência nova)."""
     class PROCESSENTRY32(ctypes.Structure):
         _fields_ = [("dwSize", ctypes.c_ulong), ("cntUsage", ctypes.c_ulong),
                     ("th32ProcessID", ctypes.c_ulong),
@@ -432,7 +631,6 @@ def _pids_filhos(pid):
     return filhos
 
 def _suspender_arvore(pid, retomar=False):
-    """Pausa (ou retoma) o processo da IA e os filhos dela."""
     feitos = 0
     for alvo in [pid] + _pids_filhos(pid):
         try:
@@ -454,7 +652,7 @@ def atualizar_botoes_controle():
         rotulo_controle.config(
             text="✋ Você está no controle — IA pausada" if controle_usuario
                  else "🤖 IA no controle" if proc else "Pronta — ninguém jogando ainda",
-            fg="#ffb84d" if controle_usuario else "#5dffa5" if proc else "#9a9ec7")
+            fg=AMARELO if controle_usuario else VERDE if proc else MUTED)
     except (NameError, tk.TclError):
         pass
 
@@ -466,12 +664,10 @@ def assumir_controle():
     pausado_desde = dt.datetime.now()
     if proc and proc.poll() is None:
         _suspender_arvore(proc.pid)
-        status.set("✋ Você assumiu o controle. IA pausada — mouse e teclado são seus. "
-                   "Clique em Devolver pra ela continuar.")
+        status.set("✋ Você assumiu o controle. IA pausada — mouse e teclado são seus.")
     elif inicio:
         restante_pausado = max(inicio - pausado_desde, dt.timedelta(0))
-        status.set("✋ Você assumiu o controle. A tarefa agendada está pausada e "
-                   "não vai começar até você devolver.")
+        status.set("✋ Você assumiu o controle. A tarefa agendada está pausada.")
     else:
         status.set("✋ Você está no controle. Nenhuma tarefa rodando agora.")
     atualizar_botoes_controle()
@@ -486,7 +682,7 @@ def devolver_controle():
     if proc and proc.poll() is None:
         _suspender_arvore(proc.pid, retomar=True)
         if fim:
-            fim += pausa  # tempo pausado não conta no limite
+            fim += pausa
         status.set(f"🤖 Controle devolvido pra IA. Para no máximo {fim:%H:%M}.")
     elif inicio and restante_pausado is not None:
         inicio = dt.datetime.now() + restante_pausado
@@ -498,13 +694,12 @@ def devolver_controle():
         status.set("🤖 Controle devolvido. Pronta pra agendar.")
     atualizar_botoes_controle()
 
-
 def parse_duracao(texto):
-    """Tempo livre: aceita 90, 45min, 2h, 1h30, 1:30. Devolve timedelta ou None."""
     t = normalizar(str(texto)).replace(" ", "")
     m = re.fullmatch(r"(\d+):(\d{1,2})", t)
     if m:
-        return dt.timedelta(hours=int(m.group(1)), minutes=int(m.group(2)))
+        total = int(m.group(1)) * 60 + int(m.group(2))
+        return dt.timedelta(minutes=total) if total > 0 else None
     m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)(?:min|m)?)?", t)
     if m and (m.group(1) or m.group(2)):
         total = int(m.group(1) or 0) * 60 + int(m.group(2) or 0)
@@ -513,13 +708,12 @@ def parse_duracao(texto):
     return None
 
 def estimar_minutos(texto_tarefa, limite_min):
-    """Chute honesto pelo tamanho/complexidade do pedido, limitado ao tempo máximo."""
     palavras = len(texto_tarefa.split())
     base = 5 + palavras * 0.6
     if any(k in normalizar(texto_tarefa) for k in
-           ("missao", "farm", "grind", "nivel", "level", "complet", "todos", "todas")):
+           ("missao", "farm", "grind", "nivel", "level", "complet", "todos", "todas", "upar")):
         base *= 1.8
-    return max(2, min(round(base), limite_min))
+    return max(2, min(round(base), int(limite_min)))
 
 def texto_estimativa():
     agora = dt.datetime.now()
@@ -531,17 +725,21 @@ def texto_estimativa():
         if fim:
             resta_est = min(resta_est, max((fim - agora).total_seconds() / 60, 0))
         return f"⏱ Estimativa: ~{round(resta_est)} min pra terminar"
-    if inicio and estimativa_min:
-        return f"⏱ Estimativa: ~{estimativa_min} min de tarefa"
     if estimativa_min:
-        return f"⏱ Estimativa: ~{estimativa_min} min"
+        return f"⏱ Estimativa: ~{estimativa_min} min de tarefa"
     return "⏱ Estimativa: aparece ao agendar"
 
 def agendar():
     global inicio, fim, pedido, ia_atual, estimativa_min
     if inicio or proc:
         return status.set("Já existe uma tarefa. Pare antes.")
-    jogo, texto = achar_jogo(), tarefa.get("1.0", "end").strip()
+    texto = tarefa.get("1.0", "end").strip()
+    if not jogo_nome:
+        return status.set("Escolha o jogo na lista da pasta primeiro.")
+    if not texto:
+        return status.set("Escreva a tarefa.")
+    if jogo_arquivo and not Path(jogo_arquivo).exists():
+        return status.set("⚠ O atalho do jogo sumiu da pasta. Escolha de novo.")
     try:
         agora = quando = dt.datetime.now()
         duracao = parse_duracao(minutos.get())
@@ -554,26 +752,35 @@ def agendar():
                 quando += dt.timedelta(days=1)
     except ValueError:
         return status.set("Horário: agora ou HH:MM. Tempo livre: ex. 90, 45min, 1h30, 2h.")
-    if not jogo or not texto:
-        return status.set("Escolha o jogo, e escreva a tarefa.")
     salvar_autosave(incompleta=False)
     registrar_historico()
     inicio, fim, ia_atual = quando, quando + duracao, ia.get()
     estimativa_min = estimar_minutos(texto, duracao.total_seconds() / 60)
-    pedido = (f"Use o conector vigilia. Escolha a janela com título: {jogo}. Pesquise um guia atual. "
+    if jogo_selecionado:
+        alvo = f"Escolha a janela com título: {jogo_selecionado}."
+    else:
+        alvo = (f"O jogo {jogo_nome} foi aberto agora pela Vigília. Liste as janelas, "
+                f"espere ele carregar e escolha a janela do jogo {jogo_nome}.")
+    pedido = (f"Use o conector vigilia. {alvo} Pesquise um guia atual. "
               f"Veja o inventário e pegue antes os itens essenciais. Se travar, procure outra saída; "
               f"se não der, pare. Não compre nem troque nada. Tarefa: {texto}. Ao terminar, use parar.")
     acordado(True)
-    status.set(f"Começa {inicio:%d/%m %H:%M}. Para no máximo {fim:%H:%M}. "
-               f"Estimativa da IA: ~{estimativa_min} min.")
+    estado, titulo, _ = verificar_conexao()
+    aviso = "" if estado == "ok" else f" ⚠ {titulo}."
+    status.set(f"✔ Agendado: {jogo_nome}, começa {inicio:%d/%m %H:%M}, "
+               f"para no máximo {fim:%H:%M}. Estimativa: ~{estimativa_min} min.{aviso}")
 
 def parar(motivo="Parado.", concluir=False):
     global proc, inicio, controle_usuario, pausado_desde, restante_pausado, inicio_real
     if proc and proc.poll() is None:
         if controle_usuario:
-            _suspender_arvore(proc.pid, retomar=True)  # processo pausado não morre
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
-                       creationflags=subprocess.CREATE_NO_WINDOW)
+            _suspender_arvore(proc.pid, retomar=True)
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError:
+            pass
     proc = inicio = inicio_real = None
     controle_usuario = False
     pausado_desde = restante_pausado = None
@@ -591,6 +798,8 @@ def parar(motivo="Parado.", concluir=False):
 def iniciar():
     global proc, inicio, inicio_real
     inicio_real = dt.datetime.now()
+    if jogo_arquivo:
+        abrir_jogo_escolhido()
     if ia_atual == "Lembrete (grátis)":
         app.clipboard_clear()
         app.clipboard_append(pedido)
@@ -598,11 +807,11 @@ def iniciar():
         app.bell()
         inicio = None
         acordado(False)
-        status.set("Hora! Pedido copiado: cole no seu chat (Ctrl+V).")
+        status.set("Hora! Jogo aberto e pedido copiado: cole no seu chat (Ctrl+V).")
         return messagebox.showinfo("Vigília", status.get())
     exe = shutil.which("muse" if ia_atual == "Muse Code" else "claude")
     if not exe:
-        return parar(f"{ia_atual} não encontrado neste PC.")
+        return parar(f"✘ {ia_atual} não encontrado neste PC — IA não conectada.")
     texto = pedido
     if exe.lower().endswith((".cmd", ".bat")):
         texto = re.sub(r'[&|<>^%!"\r\n]+', " ", texto)
@@ -614,17 +823,16 @@ def iniciar():
         comando = [exe, "-p", texto, "--mcp-config", str(arq), "--allowedTools", "mcp__vigilia"]
     with open(DADOS / "vigilia.log", "w", encoding="utf-8") as log:
         proc = subprocess.Popen(comando, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                creationflags=subprocess.CREATE_NO_WINDOW)
-    status.set(f"🤖 IA no controle. Para no máximo {fim:%H:%M}.")
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    status.set(f"🤖 IA no controle em {jogo_nome}. Para no máximo {fim:%H:%M}.")
     atualizar_botoes_controle()
+    atualizar_status_conexao()
 
 def atualizar_progresso():
-    """Barra + contagem regressiva do tempo da tarefa."""
     try:
         agora = dt.datetime.now()
         if controle_usuario:
             texto_prog.set("✋ Pausado — você está no controle")
-            barra_prog["value"] = barra_prog["value"]
         elif proc and fim:
             resta = max(fim - agora, dt.timedelta(0))
             total = max((fim - inicio).total_seconds(), 1) if inicio else 1
@@ -637,9 +845,6 @@ def atualizar_progresso():
         else:
             barra_prog["value"] = 0
             texto_prog.set("")
-    except (NameError, tk.TclError):
-        pass
-    try:
         rotulo_estimativa.config(text=texto_estimativa())
     except (NameError, tk.TclError):
         pass
@@ -650,7 +855,7 @@ def relogio():
     agora = dt.datetime.now()
     snap = snapshot_campos()
     if snap is not None and snap != _ultimo_snapshot:
-        agendar_autosave()  # pega colar/desfazer que o KeyRelease perde
+        agendar_autosave()
     if not controle_usuario:
         if inicio and not proc and agora >= inicio:
             iniciar()
@@ -678,8 +883,6 @@ def _botao_redondo(pai, simbolo, acao, cor="#262a45"):
     return c
 
 def criar_hotbar():
-    """Barrinha escura flutuante no topo, sempre visível, sem roubar o foco.
-    Detalhes extras ficam escondidos até clicar no ⓘ."""
     global hotbar, hotbar_extra
     hotbar = tk.Toplevel(app)
     hotbar.overrideredirect(True)
@@ -689,18 +892,16 @@ def criar_hotbar():
     except tk.TclError:
         pass
     hotbar.configure(bg="#14162a")
-    largura = 560
+    largura = 580
     x = max((hotbar.winfo_screenwidth() - largura) // 2, 0)
     hotbar.geometry(f"{largura}x48+{x}+8")
     barra = tk.Frame(hotbar, bg="#14162a")
     barra.pack(fill="x")
-    # pena mini
     mini = tk.Canvas(barra, width=34, height=38, bg="#14162a", highlightthickness=0)
     mini.pack(side="left", padx=(10, 2), pady=5)
     mini.create_polygon(17, 3, 25, 10, 26, 20, 20, 30, 15, 32, 9, 24, 9, 13,
                         smooth=True, fill=ROXO, outline="")
     mini.create_line(17, 5, 18, 20, 14, 36, fill="#efeaff", width=2, smooth=True)
-    hotbar_rotulos["pena"] = mini
     hotbar_rotulos["relogio"] = tk.Label(barra, text="--:--", bg="#14162a", fg=TEXTO,
                                          font=("Segoe UI", 13, "bold"))
     hotbar_rotulos["relogio"].pack(side="left", padx=6)
@@ -712,7 +913,6 @@ def criar_hotbar():
     _botao_redondo(barra, "⏹", lambda: parar("Parado pela barrinha."), "#4a2230")
     _botao_redondo(barra, "ⓘ", alternar_extra_hotbar)
     _botao_redondo(barra, "▾", lambda: app.deiconify() or app.lift())
-    # arrastar a barrinha pela parte vazia
     arrasto = {}
     def pegar(e):
         arrasto["x"], arrasto["y"] = e.x_root - hotbar.winfo_x(), e.y_root - hotbar.winfo_y()
@@ -721,11 +921,10 @@ def criar_hotbar():
     for w in (barra, hotbar_rotulos["relogio"], hotbar_rotulos["estimativa"]):
         w.bind("<Button-1>", pegar)
         w.bind("<B1-Motion>", mover)
-    # painel extra OPCIONAL (escondido; só abre no ⓘ)
     hotbar_extra = tk.Frame(hotbar, bg="#14162a", padx=14, pady=8)
     hotbar_rotulos["extra"] = tk.Label(hotbar_extra, text="", bg="#14162a", fg=TEXTO,
                                        font=("Segoe UI", 10), justify="left", anchor="w",
-                                       wraplength=520)
+                                       wraplength=540)
     hotbar_rotulos["extra"].pack(fill="x")
     linha_extra = tk.Frame(hotbar_extra, bg="#14162a")
     linha_extra.pack(fill="x", pady=(6, 2))
@@ -746,7 +945,7 @@ def alternar_extra_hotbar():
         hotbar.geometry(f"{hotbar.winfo_width()}x48")
     else:
         hotbar_extra.pack(fill="x")
-        hotbar.geometry(f"{hotbar.winfo_width()}x190")
+        hotbar.geometry(f"{hotbar.winfo_width()}x200")
     atualizar_hotbar()
 
 def alternar_hotbar():
@@ -772,9 +971,10 @@ def atualizar_hotbar():
                      if proc and inicio_real else "—")
         restante = (str(max(fim - agora, dt.timedelta(0))).split(".")[0]
                     if fim and (proc or inicio) else "—")
+        _, titulo_conexao, _ = verificar_conexao()
         hotbar_rotulos["extra"].config(text=(
-            f"{estado}  •  {texto_estimativa()}\n"
-            f"🎮 Jogo: {lista.get() or '—'}\n"
+            f"{estado}  •  {texto_estimativa()}  •  {titulo_conexao}\n"
+            f"🎮 Jogo: {jogo_nome or '—'}\n"
             f"📝 Tarefa: {tarefa.get('1.0', 'end').strip()[:90] or '—'}\n"
             f"⏳ Decorrido: {decorrido}  •  Restante (limite): {restante}  •  IA: {ia.get()}\n"
             f"{status.get()}"))
@@ -782,38 +982,61 @@ def atualizar_hotbar():
     except (NameError, tk.TclError):
         pass
 
-
-
+# ---------- janela principal ----------
 if not termos():
     sys.exit()
 app = tk.Tk()
 app.title("Vigília")
-app.configure(bg=FUNDO, padx=36, pady=18)
+app.configure(bg=FUNDO)
+app.minsize(980, 640)
 try:
     app.attributes("-alpha", 0.0)
 except tk.TclError:
     pass
 estilo = ttk.Style()
 estilo.theme_use("clam")
-estilo.configure("TCombobox", fieldbackground=CARTAO, foreground=TEXTO, background=CARTAO, arrowcolor=TEXTO)
-estilo.map("TCombobox", fieldbackground=[("readonly", CARTAO)], foreground=[("readonly", TEXTO)])
-CAMPO = dict(bg=CARTAO, fg=TEXTO, insertbackground=TEXTO, relief="flat", font=("Segoe UI", 10))
+estilo.configure("TCombobox", fieldbackground=CAMPO_BG, foreground=TEXTO,
+                 background=CARTAO2, arrowcolor=TEXTO, bordercolor=BORDA,
+                 lightcolor=BORDA, darkcolor=BORDA, padding=6)
+estilo.map("TCombobox", fieldbackground=[("readonly", CAMPO_BG)],
+           foreground=[("readonly", TEXTO)])
+estilo.configure("Vigilia.Horizontal.TProgressbar", troughcolor=CAMPO_BG,
+                 background=ROXO, bordercolor=CAMPO_BG, lightcolor=ROXO, darkcolor=ROXO)
+CAMPO = dict(bg=CAMPO_BG, fg=TEXTO, insertbackground=TEXTO, relief="flat",
+             font=("Segoe UI", 11), highlightbackground=BORDA,
+             highlightcolor=ROXO, highlightthickness=1)
 
-def rotulo(texto):
-    tk.Label(pai, text=texto, bg=pai["bg"], fg=TEXTO, font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(10, 3))
+def cartao(pai, titulo, subtitulo=""):
+    q = tk.Frame(pai, bg=CARTAO, padx=22, pady=16,
+                 highlightbackground=BORDA, highlightthickness=1)
+    q.pack(fill="x", pady=(0, 14))
+    tk.Label(q, text=titulo, bg=CARTAO, fg=TEXTO,
+             font=("Segoe UI", 13, "bold")).pack(anchor="w")
+    if subtitulo:
+        tk.Label(q, text=subtitulo, bg=CARTAO, fg=MUTED, font=("Segoe UI", 9),
+                 wraplength=560, justify="left").pack(anchor="w", pady=(2, 8))
+    else:
+        tk.Frame(q, bg=CARTAO, height=8).pack()
+    return q
 
-def botao(pai, texto, acao, cor=CARTAO, letra=TEXTO):
-    b = tk.Button(pai, text=texto, command=acao, bg=cor, fg=letra, relief="flat", cursor="hand2",
-                  font=("Segoe UI", 9, "bold"), pady=5, padx=8)
-    b.bind("<Enter>", lambda e: b.config(bg="#b9afff", fg=FUNDO))
+def rotulo(pai, texto):
+    tk.Label(pai, text=texto, bg=pai["bg"], fg=TEXTO,
+             font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(8, 3))
+
+def botao(pai, texto, acao, cor=CARTAO2, letra=TEXTO, fonte=10):
+    b = tk.Button(pai, text=texto, command=acao, bg=cor, fg=letra, relief="flat",
+                  cursor="hand2", font=("Segoe UI", fonte, "bold"), pady=7, padx=10,
+                  activebackground=ROXO_CLARO, activeforeground=FUNDO)
+    b.bind("<Enter>", lambda e: b.config(bg=ROXO_CLARO, fg=FUNDO))
     b.bind("<Leave>", lambda e: b.config(bg=cor, fg=letra))
     return b
 
-def linha(*itens):
+def linha(pai, *itens):
     q = tk.Frame(pai, bg=pai["bg"])
     q.pack(fill="x", pady=3)
     for texto, acao in itens:
         botao(q, texto, acao).pack(side="left", expand=True, fill="x", padx=2)
+    return q
 
 def por(campo, valor):
     campo.delete(0, "end")
@@ -825,109 +1048,169 @@ def modelo(texto):
     tarefa.insert("1.0", texto)
     agendar_autosave()
 
-topo = tk.Frame(app, bg=FUNDO)
+# topo
+topo = tk.Frame(app, bg=FUNDO, padx=34, pady=14)
 topo.pack(fill="x")
 ponto = tk.Canvas(topo, width=56, height=56, bg=FUNDO, highlightthickness=0)
 ponto.pack(side="left")
 pena = ponto.create_polygon([0] * 6, smooth=True, outline="")
 barbas = [ponto.create_line(0, 0, 0, 0, fill="#cfc6ff", width=1) for _ in range(7)]
 haste = ponto.create_line(0, 0, 0, 0, fill="#efeaff", width=2, smooth=True)
-tk.Label(topo, text="Vigília", bg=FUNDO, fg=TEXTO, font=("Segoe UI", 30, "bold")).pack(side="left", padx=8)
-tk.Label(topo, text="sua ajudante de IA nos jogos", bg=FUNDO, fg="#9a9ec7",
-         font=("Segoe UI", 12)).pack(side="left", padx=4, pady=(14, 0))
-botao(topo, "Como conectar?", ajuda).pack(side="right")
-tk.Frame(app, bg=ROXO, height=2).pack(fill="x", pady=(10, 4))
-meio = tk.Frame(app, bg=FUNDO)
-meio.pack(expand=True, fill="both", pady=10)
-esq = tk.Frame(meio, bg="#12142a", padx=26, pady=18)
-dire = tk.Frame(meio, bg="#12142a", padx=26, pady=18)
-esq.pack(side="left", expand=True, fill="both", padx=(0, 14))
-dire.pack(side="left", expand=True, fill="both", padx=(14, 0))
-pai = esq
-rotulo("Jogo (digite pra buscar — ex.: roblox — e clique no resultado)")
-lista = ttk.Combobox(pai, width=72, postcommand=atualizar_janelas)
-lista.pack(fill="x")
-resultados = tk.Frame(pai, bg=pai["bg"])
-resultados.pack(fill="x", pady=(2, 4))
-lista.bind("<KeyRelease>", lambda e: (mostrar_resultados(), agendar_autosave()))
-lista.bind("<FocusIn>", mostrar_resultados)
-lista.bind("<<ComboboxSelected>>", lambda e: selecionar_jogo(lista.get()))
-rotulo("O que fazer")
-tarefa = tk.Text(pai, height=7, width=66, **CAMPO)
+titulos = tk.Frame(topo, bg=FUNDO)
+titulos.pack(side="left", padx=10)
+tk.Label(titulos, text="Vigília", bg=FUNDO, fg=TEXTO,
+         font=("Segoe UI", 30, "bold")).pack(anchor="w")
+tk.Label(titulos, text="sua ajudante de IA nos jogos", bg=FUNDO, fg=MUTED,
+         font=("Segoe UI", 11)).pack(anchor="w")
+botao(topo, "Como conectar?", ajuda, fonte=11).pack(side="right", pady=10)
+tk.Frame(app, bg=ROXO, height=2).pack(fill="x", padx=34)
+
+meio = tk.Frame(app, bg=FUNDO, padx=34, pady=16)
+meio.pack(expand=True, fill="both")
+meio.columnconfigure(0, weight=3, uniform="col")
+meio.columnconfigure(1, weight=2, uniform="col")
+esq = tk.Frame(meio, bg=FUNDO)
+dire = tk.Frame(meio, bg=FUNDO)
+esq.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+dire.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
+
+# esquerda: pasta de jogos + tarefa
+c_jogos = cartao(esq, "1 · Pasta de jogos",
+                 "Crie uma pasta com o nome que quiser, coloque dentro os atalhos "
+                 "dos jogos que a IA vai upar pra você, e escolha a pasta aqui.")
+q_pasta = tk.Frame(c_jogos, bg=CARTAO)
+q_pasta.pack(fill="x")
+pasta_entry = tk.Entry(q_pasta, **CAMPO)
+pasta_entry.pack(side="left", fill="x", expand=True, ipady=6)
+botao(q_pasta, "📁 Escolher pasta", escolher_pasta, ROXO, FUNDO).pack(side="left", padx=(8, 0))
+botao(q_pasta, "↻ Atualizar", mostrar_jogos_pasta).pack(side="left", padx=(6, 0))
+pasta_entry.bind("<KeyRelease>", lambda e: (mostrar_jogos_pasta(), agendar_autosave()))
+caixa_jogos = tk.Frame(c_jogos, bg=CARTAO)
+caixa_jogos.pack(fill="x", pady=(8, 0))
+rotulo_jogo_escolhido = tk.Label(c_jogos, text="Nenhum jogo escolhido ainda",
+                                 bg=CARTAO, fg=MUTED, font=("Segoe UI", 11, "bold"))
+rotulo_jogo_escolhido.pack(anchor="w", pady=(10, 0))
+linha(c_jogos, ("▶ Abrir jogo agora", abrir_jogo_escolhido))
+btn_janelas = botao(c_jogos, "▸ Ou escolher uma janela já aberta", alternar_janelas)
+btn_janelas.pack(fill="x", pady=(6, 0))
+caixa_janelas_wrap = tk.Frame(c_jogos, bg=CARTAO)
+janela_entry = tk.Entry(caixa_janelas_wrap, **CAMPO)
+janela_entry.pack(fill="x", ipady=5, pady=(6, 4))
+janela_entry.bind("<KeyRelease>", mostrar_janelas)
+caixa_janelas = tk.Frame(caixa_janelas_wrap, bg=CARTAO)
+caixa_janelas.pack(fill="x")
+
+c_tarefa = cartao(esq, "2 · O que a IA vai fazer")
+tarefa = tk.Text(c_tarefa, height=5, wrap="word", padx=10, pady=8, **CAMPO)
 tarefa.pack(fill="x")
-linha(("Olhar a tela", lambda: modelo("Olhe a tela e me diga o que vê, sem clicar.")),
+linha(c_tarefa, ("Olhar a tela", lambda: modelo("Olhe a tela e me diga o que vê, sem clicar.")),
       ("Pegar o trem", lambda: modelo("Pegue o próximo trem até: ")),
       ("Fazer missão", lambda: modelo("Complete a missão: ")))
-rotulo("Quando (agora ou HH:MM)")
-hora = tk.Entry(pai, **CAMPO)
-hora.insert(0, "agora")
-hora.pack(fill="x", ipady=3)
-linha(*[(h, lambda h=h: por(hora, h)) for h in ("agora", "02:00", "03:00", "12:00")])
-rotulo("Tempo máximo — livre (ex.: 90, 45min, 1h30, 2h)")
-minutos = tk.Entry(pai, **CAMPO)
-minutos.insert(0, "60")
-minutos.pack(fill="x", ipady=3)
-linha(*[(f"{m} min", lambda m=m: por(minutos, str(m))) for m in (15, 30, 60, 120)])
-linha(("★ Favoritar tarefa", favoritar), ("Limpar", limpar_tarefa))
-pai = dire
-rotulo("Na hora marcada, usar")
-ia = ttk.Combobox(pai, state="readonly", values=["Lembrete (grátis)", "Muse Code", "Claude Code"])
+q_tempos = tk.Frame(c_tarefa, bg=CARTAO)
+q_tempos.pack(fill="x", pady=(6, 0))
+for rot, campo_ref in (("Quando (agora ou HH:MM)", "hora"),
+                       ("Tempo máximo livre (90, 1h30, 2h)", "minutos")):
+    coluna = tk.Frame(q_tempos, bg=CARTAO)
+    coluna.pack(side="left", expand=True, fill="x", padx=3)
+    rotulo(coluna, rot)
+    entrada = tk.Entry(coluna, **CAMPO)
+    entrada.pack(fill="x", ipady=5)
+    if campo_ref == "hora":
+        hora = entrada; hora.insert(0, "agora")
+    else:
+        minutos = entrada; minutos.insert(0, "60")
+linha(c_tarefa, *[(h, lambda h=h: por(hora, h)) for h in ("agora", "02:00", "03:00", "12:00")])
+linha(c_tarefa, *[(f"{m} min", lambda m=m: por(minutos, str(m))) for m in (15, 30, 60, 120)])
+linha(c_tarefa, ("★ Favoritar tarefa", favoritar), ("Limpar", limpar_tarefa))
+
+# direita: conexão + agendar + controle + histórico
+c_conexao = cartao(dire, "Conexão com a IA")
+q_status = tk.Frame(c_conexao, bg=CARTAO)
+q_status.pack(fill="x")
+ponto_conexao = tk.Canvas(q_status, width=24, height=24, bg=CARTAO, highlightthickness=0)
+ponto_conexao.pack(side="left")
+rotulo_conexao = tk.Label(q_status, text="Verificando…", bg=CARTAO, fg=MUTED,
+                          font=("Segoe UI", 12, "bold"))
+rotulo_conexao.pack(side="left", padx=6)
+detalhe_conexao = tk.Label(c_conexao, text="", bg=CARTAO, fg=MUTED,
+                           font=("Segoe UI", 9), justify="left", anchor="w")
+detalhe_conexao.pack(fill="x", pady=(6, 4))
+rotulo(c_conexao, "Na hora marcada, usar")
+ia = ttk.Combobox(c_conexao, state="readonly",
+                  values=["Lembrete (grátis)", "Muse Code", "Claude Code"])
 ia.current(0)
-ia.pack(fill="x", pady=(0, 8))
-botao(pai, "▶  Agendar", agendar, ROXO, FUNDO).pack(fill="x", pady=2)
-linha(("Parar", parar), ("Ver registro", ver_log))
-rotulo("Controle")
-rotulo_controle = tk.Label(pai, text="Pronta — ninguém jogando ainda", bg=pai["bg"],
-                           fg="#9a9ec7", font=("Segoe UI", 10, "bold"))
-rotulo_controle.pack(anchor="w", pady=(0, 2))
-q_controle = tk.Frame(pai, bg=pai["bg"])
+ia.pack(fill="x")
+ia.bind("<<ComboboxSelected>>", lambda e: (atualizar_status_conexao(), agendar_autosave()))
+linha(c_conexao, ("🔍 Testar conexão de novo", atualizar_status_conexao))
+linha(c_conexao, ("Ligar no Claude Desktop", ligar_claude),
+      ("Copiar configuração", copiar))
+linha(c_conexao, ("+ Adicionar outro conector", novo_conector))
+
+c_agendar = cartao(dire, "3 · Agendar")
+botao(c_agendar, "▶  Agendar tarefa", agendar, ROXO, FUNDO, fonte=12).pack(fill="x", pady=2)
+linha(c_agendar, ("⏹ Parar", parar), ("Ver registro", ver_log))
+rotulo_controle = tk.Label(c_agendar, text="Pronta — ninguém jogando ainda", bg=CARTAO,
+                           fg=MUTED, font=("Segoe UI", 10, "bold"))
+rotulo_controle.pack(anchor="w", pady=(8, 2))
+q_controle = tk.Frame(c_agendar, bg=CARTAO)
 q_controle.pack(fill="x", pady=3)
-btn_assumir = botao(q_controle, "✋ Assumir o controle", assumir_controle, "#ffb84d", FUNDO)
+btn_assumir = botao(q_controle, "✋ Assumir o controle", assumir_controle, AMARELO, FUNDO)
 btn_assumir.pack(side="left", expand=True, fill="x", padx=2)
-btn_devolver = botao(q_controle, "↩ Devolver o controle", devolver_controle, "#5dffa5", FUNDO)
+btn_devolver = botao(q_controle, "↩ Devolver o controle", devolver_controle, VERDE, FUNDO)
 btn_devolver.pack(side="left", expand=True, fill="x", padx=2)
-rotulo_estimativa = tk.Label(pai, text=texto_estimativa(), bg=pai["bg"], fg="#cfc6ff",
-                             font=("Segoe UI", 10, "bold"))
-rotulo_estimativa.pack(anchor="w", pady=(4, 0))
+rotulo_estimativa = tk.Label(c_agendar, text=texto_estimativa(), bg=CARTAO,
+                             fg=ROXO_CLARO, font=("Segoe UI", 10, "bold"))
+rotulo_estimativa.pack(anchor="w", pady=(6, 0))
 texto_prog = tk.StringVar(value="")
-tk.Label(pai, textvariable=texto_prog, bg=pai["bg"], fg=TEXTO,
-         font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(6, 2))
-estilo.configure("Vigilia.Horizontal.TProgressbar", troughcolor=CARTAO,
-                 background=ROXO, bordercolor=CARTAO, lightcolor=ROXO, darkcolor=ROXO)
-barra_prog = ttk.Progressbar(pai, style="Vigilia.Horizontal.TProgressbar",
+tk.Label(c_agendar, textvariable=texto_prog, bg=CARTAO, fg=TEXTO,
+         font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(4, 2))
+barra_prog = ttk.Progressbar(c_agendar, style="Vigilia.Horizontal.TProgressbar",
                              maximum=100, value=0)
-barra_prog.pack(fill="x", pady=(0, 4))
-rotulo("Conectores")
-linha(("Ligar no Claude Desktop", ligar_claude), ("Copiar configuração", copiar))
-linha(("+ Adicionar outro conector", novo_conector))
-linha(("Testar conector / IA", testar_conector), ("Mostrar/ocultar barrinha", alternar_hotbar))
-rotulo("Histórico e favoritos (1 clique reaplica)")
-caixa_historico = tk.Frame(pai, bg=pai["bg"])
+barra_prog.pack(fill="x", pady=(0, 2))
+linha(c_agendar, ("Mostrar/ocultar barrinha", alternar_hotbar))
+
+c_hist = cartao(dire, "Histórico e favoritos", "1 clique reaplica a tarefa.")
+caixa_historico = tk.Frame(c_hist, bg=CARTAO)
 caixa_historico.pack(fill="x")
+
 for campo in (tarefa, hora, minutos):
     campo.bind("<KeyRelease>", agendar_autosave)
-ia.bind("<<ComboboxSelected>>", agendar_autosave)
+
 status = tk.StringVar(value="Pronta. Emergência: mouse no canto da tela.")
-tk.Label(dire, textvariable=status, bg=dire["bg"], fg=ROXO, wraplength=460,
-         font=("Segoe UI", 10, "bold")).pack(pady=10, anchor="w")
+rodape = tk.Frame(app, bg="#12142a", padx=34, pady=10)
+rodape.pack(fill="x", side="bottom")
+tk.Label(rodape, textvariable=status, bg="#12142a", fg=ROXO_CLARO,
+         font=("Segoe UI", 10, "bold"), wraplength=1400, justify="left").pack(anchor="w")
+
+# restaurar autosave
 salvo = _ler_prefs()
 if salvo:
-    if salvo.get("jogo"):
-        lista.delete(0, "end"); lista.insert(0, salvo["jogo"])
+    if salvo.get("pasta"):
+        pasta_entry.insert(0, salvo["pasta"])
+    jogo_arquivo = salvo.get("jogo_arquivo", "") or ""
+    jogo_nome = salvo.get("jogo_nome") or ""
+    if jogo_nome and jogo_arquivo and Path(jogo_arquivo).exists():
+        rotulo_jogo_escolhido.config(text=f"🎮 Jogo escolhido: {jogo_nome}", fg=VERDE)
+    elif jogo_nome:
+        jogo_arquivo = ""
+        rotulo_jogo_escolhido.config(
+            text=f"⚠ {jogo_nome} não está mais na pasta — escolha de novo", fg=AMARELO)
+        jogo_nome = ""
     if salvo.get("tarefa"):
-        tarefa.delete("1.0", "end"); tarefa.insert("1.0", salvo["tarefa"])
+        tarefa.insert("1.0", salvo["tarefa"])
     if salvo.get("hora"):
         por(hora, salvo["hora"])
     if salvo.get("minutos"):
         por(minutos, salvo["minutos"])
     if salvo.get("ia") in ia["values"]:
         ia.set(salvo["ia"])
-    if salvo.get("incompleta") and (salvo.get("tarefa") or salvo.get("jogo")):
+    if salvo.get("incompleta") and (salvo.get("tarefa") or salvo.get("pasta")):
         status.set("⚠ Tarefa incompleta restaurada do autosave — confira e clique em Agendar.")
 _ultimo_snapshot = snapshot_campos()
-mostrar_resultados()
+mostrar_jogos_pasta()
 mostrar_historico()
 atualizar_botoes_controle()
+atualizar_status_conexao()
 
 def surgir(a=0.0):
     try:
@@ -938,7 +1221,6 @@ def surgir(a=0.0):
         app.after(25, surgir, a + 0.08)
 
 def balancar(n=0):
-    """Pena flutuando: balanca de leve e sobe/desce, como icone vivo."""
     try:
         ang = math.sin(n / 16) * 0.28 + 0.55
         sobe = math.sin(n / 11) * 2.5
@@ -948,7 +1230,7 @@ def balancar(n=0):
         forma = [(0, -25), (7, -18), (12, -8), (12, 3), (7, 13), (1, 18),
                  (-4, 15), (-10, 6), (-12, -4), (-8, -15), (-3, -21), (0, -25)]
         ponto.coords(pena, *[v for q in forma for v in p(*q)])
-        cor = "#ffb84d" if controle_usuario else "#5dffa5" if proc else ROXO
+        cor = AMARELO if controle_usuario else VERDE if proc else ROXO
         ponto.itemconfig(pena, fill=cor)
         ponto.coords(haste, *p(0, -23), *p(1.5, -6), *p(1, 8), *p(-2, 24))
         for i, linha_b in enumerate(barbas):
@@ -963,34 +1245,20 @@ def balancar(n=0):
     except Exception:
         pass
 
-app.protocol("WM_DELETE_WINDOW", lambda: (salvar_autosave(incompleta=not proc and not inicio), parar(), app.destroy()))
-try:
-    surgir()
-except Exception:
-    pass
-try:
-    balancar()
-except Exception:
-    pass
-try:
-    criar_hotbar()
-except Exception:
-    pass  # barrinha e enfeite: a janela principal abre sem ela
+app.protocol("WM_DELETE_WINDOW",
+             lambda: (salvar_autosave(incompleta=not proc and not inicio),
+                      parar(), app.destroy()))
+for funcao in (surgir, balancar, criar_hotbar):
+    try:
+        funcao()
+    except Exception:
+        pass
 try:
     app.state("zoomed")
 except tk.TclError:
     pass
-def _alternar_tela_cheia():
-    try:
-        app.attributes("-fullscreen", not app.attributes("-fullscreen"))
-    except tk.TclError:
-        pass
-def _sair_tela_cheia():
-    try:
-        app.attributes("-fullscreen", False)
-    except tk.TclError:
-        pass
-app.bind("<F11>", lambda e: _alternar_tela_cheia())
-app.bind("<Escape>", lambda e: _sair_tela_cheia())
+app.bind("<F11>", lambda e: app.attributes(
+    "-fullscreen", not app.attributes("-fullscreen")))
+app.bind("<Escape>", lambda e: app.attributes("-fullscreen", False))
 relogio()
 app.mainloop()
