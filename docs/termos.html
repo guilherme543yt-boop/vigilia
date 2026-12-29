@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vigília — Termos de uso e como funciona</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(1000px 600px at 50% -10%,#2a2560,#0e1020 60%);color:#eef;font-family:system-ui,sans-serif;padding:32px 20px}
+main{max-width:760px;margin:0 auto;animation:surgir .8s ease both}
+@keyframes surgir{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:none}}
+h1{font-size:2.6rem;margin:0 0 4px;background:linear-gradient(90deg,#b9afff,#3fd0c9);-webkit-background-clip:text;background-clip:text;color:transparent}
+h2{color:#b9afff;margin-top:34px}
+p,li{line-height:1.65;color:#dfe1ff}
+.cartao{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:20px 24px;margin:18px 0}
+.aviso{border-color:#ffb84d;background:rgba(255,184,77,.08)}
+a{color:#b9afff}
+.voltar{display:inline-block;margin-bottom:18px;padding:10px 18px;border-radius:12px;background:#8b7bff;color:#0e1020;font-weight:700;text-decoration:none}
+code{background:#1a1d33;padding:2px 7px;border-radius:6px}
+</style>
+<main>
+<a class="voltar" href="index.html">← Voltar para a Vigília</a>
+<h1>Termos de uso</h1>
+<p>Leia com calma antes de baixar e usar a Vigília. Ao usar o programa, você concorda com tudo que está nesta página.</p>
+
+<div class="cartao aviso">
+<h2 style="margin-top:0">⚠️ Risco de banimento</h2>
+<p>Muitos jogos, principalmente online, <strong>proíbem automação</strong> (bots). Usar a Vigília nesses jogos pode causar suspensão ou <strong>banimento permanente</strong> da sua conta, com perda de itens, progresso e dinheiro gasto no jogo. Antes de usar, leia as regras do jogo. Se ele proíbe bots, <strong>não use</strong>.</p>
+</div>
+
+<h2>1. O que a Vigília é</h2>
+<p>A Vigília é um conector MCP em Python para Windows. Ela permite que uma IA compatível (como o Muse Code ou o Claude Code) enxergue <strong>uma única janela de jogo</strong> escolhida por você e aja nela: clicar, apertar teclas simples e esperar. Ela não joga sozinha — quem decide o que fazer é a IA que você conectar, seguindo o pedido que você escrever.</p>
+
+<h2>2. O que ela não faz</h2>
+<ul>
+<li>Não age fora da janela do jogo escolhida. Se o jogo sair de primeiro plano, ela para de agir.</li>
+<li>Não faz compras nem trocas por conta própria — e você não deve deixar itens valiosos ao alcance dela.</li>
+<li>Não garante resultado: a IA pode errar, travar ou fazer algo diferente do pedido.</li>
+<li>Não é um programa oficial de nenhum jogo e não tem ligação com as empresas dos jogos.</li>
+</ul>
+
+<h2>3. Sua responsabilidade</h2>
+<ul>
+<li>A decisão de usar é sua, e as consequências também: banimento, perda de itens, progresso ou dinheiro.</li>
+<li>Você é responsável por conferir as regras de cada jogo antes de usar.</li>
+<li>Você é responsável pelo que pedir para a IA fazer.</li>
+<li>Os autores não se responsabilizam por danos causados pelo uso, na medida permitida pela lei.</li>
+</ul>
+
+<h2>4. Privacidade</h2>
+<p>Para enxergar o jogo, a Vigília tira capturas da janela escolhida e envia essas imagens ao serviço de IA que você conectar. Não deixe dados pessoais, senhas ou conversas privadas visíveis nessa janela. A Vigília em si não coleta nem guarda seus dados em servidor nenhum.</p>
+
+<h2>5. Segurança e parada de emergência</h2>
+<ul>
+<li><strong>Parar na hora:</strong> jogue o mouse em um canto da tela — a Vigília para imediatamente.</li>
+<li>Botão <strong>Parar</strong> no aplicativo encerra a tarefa agendada.</li>
+<li>Limite de tempo configurável: a sessão encerra sozinha quando o tempo acaba.</li>
+<li>Na primeira vez, o programa mostra estes termos e só funciona depois que você aceita.</li>
+</ul>
+
+<h2>6. Como instalar e usar</h2>
+<ol>
+<li>Baixe o zip da sua versão (Windows 64 ou 32 bits) na <a href="index.html">página inicial</a>.</li>
+<li>Extraia o zip e deixe <code>Vigilia.exe</code> e <code>VigiliaConector.exe</code> juntos, na mesma pasta.</li>
+<li>Abra o <code>Vigilia.exe</code>. Se o Windows mostrar o aviso azul de proteção, clique em <strong>Mais informações → Executar assim mesmo</strong>.</li>
+<li>Abra o jogo em <strong>modo janela</strong>, escolha ele na lista, escreva o que fazer, o horário e o tempo máximo.</li>
+<li>Escolha a IA, clique em <strong>Agendar</strong> e aceite os termos na primeira vez.</li>
+<li>Para conectar em outras IAs, use o botão <strong>Copiar configuração</strong> e cole nos conectores MCP locais da sua IA.</li>
+</ol>
+
+<h2>7. Estado do programa</h2>
+<p>Versão inicial, ainda <strong>não testada</strong> em um PC com jogo. O programa é fornecido “como está”, sem garantias de funcionamento. A versão mobile está em desenvolvimento e ainda não existe.</p>
+
+<p><a href="index.html">← Voltar para a página de download</a></p>
+</main>
+</html>
