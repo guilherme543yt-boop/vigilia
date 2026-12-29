@@ -12,7 +12,7 @@ except Exception:
     pass
 
 PASTA = Path(sys.executable if getattr(sys, "frozen", False) else __file__).parent
-ACEITE = PASTA / ".termos_aceitos"
+ACEITE = Path(os.getenv("APPDATA", str(Path.home()))) / "Vigilia" / "termos_v2"
 LIMITE = int(os.getenv("LIMITE_MINUTOS", "480")) * 60
 TECLAS = {"enter", "esc", "space", "tab", "up", "down", "left", "right",
           *"abcdefghijklmnopqrstuvwxyz0123456789"}
@@ -23,7 +23,7 @@ estado = {"janela": None, "inicio": 0.0, "parado": False}
 def janela():
     """Confere termos, tempo e se o jogo escolhido está na frente."""
     if not ACEITE.exists():
-        raise RuntimeError("Termos não aceitos. Rode: python aceitar.py")
+        raise RuntimeError("Termos não aceitos. Abra o Vigilia.exe primeiro.")
     if estado["parado"]:
         raise RuntimeError("Parado. Feche e reabra o conector para recomeçar.")
     w = estado["janela"]
@@ -62,7 +62,10 @@ def escolher_jogo(titulo: str) -> str:
     if not achadas:
         raise ValueError("Janela não encontrada.")
     estado.update(janela=achadas[0], inicio=time.time())
-    achadas[0].activate()
+    try:
+        achadas[0].activate()
+    except gw.PyGetWindowException:
+        pass
     return "Jogo escolhido."
 
 @mcp.tool()
