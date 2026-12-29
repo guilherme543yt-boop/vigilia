@@ -11,6 +11,27 @@ AQUI = Path(getattr(sys, "_MEIPASS", PASTA))
 DADOS = Path(os.getenv("APPDATA", str(Path.home()))) / "Vigilia"
 DADOS.mkdir(parents=True, exist_ok=True)
 ACEITE, PREFS = DADOS / "termos_v2", DADOS / "preferencias.json"
+
+# ---------- captura de erro: nunca fechar calado ----------
+def _registrar_erro(tipo, valor, tb):
+    import traceback
+    texto = "".join(traceback.format_exception(tipo, valor, tb))
+    try:
+        (DADOS / "erro.log").write_text(
+            f"[{dt.datetime.now():%d/%m/%Y %H:%M:%S}]\n{texto}", encoding="utf-8")
+    except Exception:
+        pass
+    try:
+        raiz = tk.Tk(); raiz.withdraw()
+        messagebox.showerror("Vigília — erro ao abrir",
+            "A Vigília encontrou um erro e não conseguiu abrir.\n\n"
+            f"{tipo.__name__}: {valor}\n\n"
+            "Detalhes salvos em %APPDATA%\\Vigilia\\erro.log")
+        raiz.destroy()
+    except Exception:
+        pass
+sys.excepthook = _registrar_erro
+
 FUNDO, CARTAO, TEXTO, ROXO = "#0e1020", "#1a1d33", "#eeeeff", "#8b7bff"
 CONECTOR = ({"command": sys.executable, "args": ["--conector"]} if CONGELADO
             else {"command": sys.executable, "args": [str(PASTA / "app.py"), "--conector"]})
@@ -42,7 +63,11 @@ def termos():
     j.title("Vigília - Termos de uso")
     j.configure(bg=FUNDO, padx=20, pady=16)
     caixa = tk.Text(j, width=64, height=20, wrap="word", bg=CARTAO, fg=TEXTO, relief="flat", padx=12, pady=10)
-    caixa.insert("1.0", (AQUI / "TERMOS.md").read_text(encoding="utf-8").replace("**", "").replace("# ", ""))
+    try:
+        texto_termos = (AQUI / "TERMOS.md").read_text(encoding="utf-8")
+    except OSError:
+        texto_termos = "Termos de uso da Vigilia: bots em jogos online podem causar banimento. Use por sua conta e risco."
+    caixa.insert("1.0", texto_termos.replace("**", "").replace("# ", ""))
     caixa.config(state="disabled")
     caixa.pack()
     li, ok = tk.BooleanVar(), []
@@ -637,12 +662,137 @@ def relogio():
     atualizar_progresso()
     app.after(1000, relogio)
 
+# ---------- barrinha flutuante estilo Game Bar (só a parte de cima) ----------
+hotbar = None
+hotbar_extra = None
+hotbar_rotulos = {}
+
+def _botao_redondo(pai, simbolo, acao, cor="#262a45"):
+    c = tk.Canvas(pai, width=38, height=38, bg="#14162a", highlightthickness=0, cursor="hand2")
+    circulo = c.create_oval(2, 2, 36, 36, fill=cor, outline="")
+    c.create_text(19, 19, text=simbolo, fill=TEXTO, font=("Segoe UI", 13, "bold"))
+    c.bind("<Button-1>", lambda e: acao())
+    c.bind("<Enter>", lambda e: c.itemconfig(circulo, fill=ROXO))
+    c.bind("<Leave>", lambda e: c.itemconfig(circulo, fill=cor))
+    c.pack(side="left", padx=3, pady=5)
+    return c
+
+def criar_hotbar():
+    """Barrinha escura flutuante no topo, sempre visível, sem roubar o foco.
+    Detalhes extras ficam escondidos até clicar no ⓘ."""
+    global hotbar, hotbar_extra
+    hotbar = tk.Toplevel(app)
+    hotbar.overrideredirect(True)
+    hotbar.attributes("-topmost", True)
+    try:
+        hotbar.attributes("-alpha", 0.94)
+    except tk.TclError:
+        pass
+    hotbar.configure(bg="#14162a")
+    largura = 560
+    x = max((hotbar.winfo_screenwidth() - largura) // 2, 0)
+    hotbar.geometry(f"{largura}x48+{x}+8")
+    barra = tk.Frame(hotbar, bg="#14162a")
+    barra.pack(fill="x")
+    # pena mini
+    mini = tk.Canvas(barra, width=34, height=38, bg="#14162a", highlightthickness=0)
+    mini.pack(side="left", padx=(10, 2), pady=5)
+    mini.create_polygon(17, 3, 25, 10, 26, 20, 20, 30, 15, 32, 9, 24, 9, 13,
+                        smooth=True, fill=ROXO, outline="")
+    mini.create_line(17, 5, 18, 20, 14, 36, fill="#efeaff", width=2, smooth=True)
+    hotbar_rotulos["pena"] = mini
+    hotbar_rotulos["relogio"] = tk.Label(barra, text="--:--", bg="#14162a", fg=TEXTO,
+                                         font=("Segoe UI", 13, "bold"))
+    hotbar_rotulos["relogio"].pack(side="left", padx=6)
+    hotbar_rotulos["estimativa"] = tk.Label(barra, text="", bg="#14162a", fg="#cfc6ff",
+                                            font=("Segoe UI", 10, "bold"))
+    hotbar_rotulos["estimativa"].pack(side="left", padx=4)
+    _botao_redondo(barra, "✋", assumir_controle, "#4a3a1a")
+    _botao_redondo(barra, "↩", devolver_controle, "#1d4030")
+    _botao_redondo(barra, "⏹", lambda: parar("Parado pela barrinha."), "#4a2230")
+    _botao_redondo(barra, "ⓘ", alternar_extra_hotbar)
+    _botao_redondo(barra, "▾", lambda: app.deiconify() or app.lift())
+    # arrastar a barrinha pela parte vazia
+    arrasto = {}
+    def pegar(e):
+        arrasto["x"], arrasto["y"] = e.x_root - hotbar.winfo_x(), e.y_root - hotbar.winfo_y()
+    def mover(e):
+        hotbar.geometry(f"+{e.x_root - arrasto['x']}+{e.y_root - arrasto['y']}")
+    for w in (barra, hotbar_rotulos["relogio"], hotbar_rotulos["estimativa"]):
+        w.bind("<Button-1>", pegar)
+        w.bind("<B1-Motion>", mover)
+    # painel extra OPCIONAL (escondido; só abre no ⓘ)
+    hotbar_extra = tk.Frame(hotbar, bg="#14162a", padx=14, pady=8)
+    hotbar_rotulos["extra"] = tk.Label(hotbar_extra, text="", bg="#14162a", fg=TEXTO,
+                                       font=("Segoe UI", 10), justify="left", anchor="w",
+                                       wraplength=520)
+    hotbar_rotulos["extra"].pack(fill="x")
+    linha_extra = tk.Frame(hotbar_extra, bg="#14162a")
+    linha_extra.pack(fill="x", pady=(6, 2))
+    for texto_b, acao in (("⏹ Parar tarefa", lambda: parar("Parado pelo painel.")),
+                          ("✋ Assumir", assumir_controle),
+                          ("↩ Devolver", devolver_controle),
+                          ("Abrir janela", lambda: app.deiconify() or app.lift())):
+        tk.Button(linha_extra, text=texto_b, command=acao, relief="flat", cursor="hand2",
+                  bg="#262a45", fg=TEXTO, font=("Segoe UI", 9, "bold"),
+                  padx=10, pady=4).pack(side="left", padx=3)
+    atualizar_hotbar()
+
+def alternar_extra_hotbar():
+    if hotbar_extra is None:
+        return
+    if hotbar_extra.winfo_ismapped():
+        hotbar_extra.pack_forget()
+        hotbar.geometry(f"{hotbar.winfo_width()}x48")
+    else:
+        hotbar_extra.pack(fill="x")
+        hotbar.geometry(f"{hotbar.winfo_width()}x190")
+    atualizar_hotbar()
+
+def alternar_hotbar():
+    if hotbar is None:
+        criar_hotbar()
+    elif hotbar.winfo_ismapped():
+        hotbar.withdraw()
+    else:
+        hotbar.deiconify()
+        hotbar.attributes("-topmost", True)
+
+def atualizar_hotbar():
+    if hotbar is None or not hotbar.winfo_exists():
+        return
+    try:
+        hotbar_rotulos["relogio"].config(text=dt.datetime.now().strftime("%H:%M"))
+        hotbar_rotulos["estimativa"].config(text=texto_estimativa())
+        estado = ("✋ Você no controle" if controle_usuario else
+                  "🤖 IA no controle" if proc else
+                  "🕐 Agendada" if inicio else "Pronta")
+        agora = dt.datetime.now()
+        decorrido = (str(agora - inicio_real).split(".")[0]
+                     if proc and inicio_real else "—")
+        restante = (str(max(fim - agora, dt.timedelta(0))).split(".")[0]
+                    if fim and (proc or inicio) else "—")
+        hotbar_rotulos["extra"].config(text=(
+            f"{estado}  •  {texto_estimativa()}\n"
+            f"🎮 Jogo: {lista.get() or '—'}\n"
+            f"📝 Tarefa: {tarefa.get('1.0', 'end').strip()[:90] or '—'}\n"
+            f"⏳ Decorrido: {decorrido}  •  Restante (limite): {restante}  •  IA: {ia.get()}\n"
+            f"{status.get()}"))
+        hotbar.attributes("-topmost", True)
+    except (NameError, tk.TclError):
+        pass
+
+
+
 if not termos():
     sys.exit()
 app = tk.Tk()
 app.title("Vigília")
 app.configure(bg=FUNDO, padx=36, pady=18)
-app.attributes("-alpha", 0.0)
+try:
+    app.attributes("-alpha", 0.0)
+except tk.TclError:
+    pass
 estilo = ttk.Style()
 estilo.theme_use("clam")
 estilo.configure("TCombobox", fieldbackground=CARTAO, foreground=TEXTO, background=CARTAO, arrowcolor=TEXTO)
@@ -779,160 +929,68 @@ mostrar_resultados()
 mostrar_historico()
 atualizar_botoes_controle()
 
-# ---------- barrinha flutuante estilo Game Bar (só a parte de cima) ----------
-hotbar = None
-hotbar_extra = None
-hotbar_rotulos = {}
-
-def _botao_redondo(pai, simbolo, acao, cor="#262a45"):
-    c = tk.Canvas(pai, width=38, height=38, bg="#14162a", highlightthickness=0, cursor="hand2")
-    circulo = c.create_oval(2, 2, 36, 36, fill=cor, outline="")
-    c.create_text(19, 19, text=simbolo, fill=TEXTO, font=("Segoe UI", 13, "bold"))
-    c.bind("<Button-1>", lambda e: acao())
-    c.bind("<Enter>", lambda e: c.itemconfig(circulo, fill=ROXO))
-    c.bind("<Leave>", lambda e: c.itemconfig(circulo, fill=cor))
-    c.pack(side="left", padx=3, pady=5)
-    return c
-
-def criar_hotbar():
-    """Barrinha escura flutuante no topo, sempre visível, sem roubar o foco.
-    Detalhes extras ficam escondidos até clicar no ⓘ."""
-    global hotbar, hotbar_extra
-    hotbar = tk.Toplevel(app)
-    hotbar.overrideredirect(True)
-    hotbar.attributes("-topmost", True)
-    try:
-        hotbar.attributes("-alpha", 0.94)
-    except tk.TclError:
-        pass
-    hotbar.configure(bg="#14162a")
-    largura = 560
-    x = max((hotbar.winfo_screenwidth() - largura) // 2, 0)
-    hotbar.geometry(f"{largura}x48+{x}+8")
-    barra = tk.Frame(hotbar, bg="#14162a")
-    barra.pack(fill="x")
-    # pena mini
-    mini = tk.Canvas(barra, width=34, height=38, bg="#14162a", highlightthickness=0)
-    mini.pack(side="left", padx=(10, 2), pady=5)
-    mini.create_polygon(17, 3, 25, 10, 26, 20, 20, 30, 15, 32, 9, 24, 9, 13,
-                        smooth=True, fill=ROXO, outline="")
-    mini.create_line(17, 5, 18, 20, 14, 36, fill="#efeaff", width=2, smooth=True)
-    hotbar_rotulos["pena"] = mini
-    hotbar_rotulos["relogio"] = tk.Label(barra, text="--:--", bg="#14162a", fg=TEXTO,
-                                         font=("Segoe UI", 13, "bold"))
-    hotbar_rotulos["relogio"].pack(side="left", padx=6)
-    hotbar_rotulos["estimativa"] = tk.Label(barra, text="", bg="#14162a", fg="#cfc6ff",
-                                            font=("Segoe UI", 10, "bold"))
-    hotbar_rotulos["estimativa"].pack(side="left", padx=4)
-    _botao_redondo(barra, "✋", assumir_controle, "#4a3a1a")
-    _botao_redondo(barra, "↩", devolver_controle, "#1d4030")
-    _botao_redondo(barra, "⏹", lambda: parar("Parado pela barrinha."), "#4a2230")
-    _botao_redondo(barra, "ⓘ", alternar_extra_hotbar)
-    _botao_redondo(barra, "▾", lambda: app.deiconify() or app.lift())
-    # arrastar a barrinha pela parte vazia
-    arrasto = {}
-    def pegar(e):
-        arrasto["x"], arrasto["y"] = e.x_root - hotbar.winfo_x(), e.y_root - hotbar.winfo_y()
-    def mover(e):
-        hotbar.geometry(f"+{e.x_root - arrasto['x']}+{e.y_root - arrasto['y']}")
-    for w in (barra, hotbar_rotulos["relogio"], hotbar_rotulos["estimativa"]):
-        w.bind("<Button-1>", pegar)
-        w.bind("<B1-Motion>", mover)
-    # painel extra OPCIONAL (escondido; só abre no ⓘ)
-    hotbar_extra = tk.Frame(hotbar, bg="#14162a", padx=14, pady=8)
-    hotbar_rotulos["extra"] = tk.Label(hotbar_extra, text="", bg="#14162a", fg=TEXTO,
-                                       font=("Segoe UI", 10), justify="left", anchor="w",
-                                       wraplength=520)
-    hotbar_rotulos["extra"].pack(fill="x")
-    linha_extra = tk.Frame(hotbar_extra, bg="#14162a")
-    linha_extra.pack(fill="x", pady=(6, 2))
-    for texto_b, acao in (("⏹ Parar tarefa", lambda: parar("Parado pelo painel.")),
-                          ("✋ Assumir", assumir_controle),
-                          ("↩ Devolver", devolver_controle),
-                          ("Abrir janela", lambda: app.deiconify() or app.lift())):
-        tk.Button(linha_extra, text=texto_b, command=acao, relief="flat", cursor="hand2",
-                  bg="#262a45", fg=TEXTO, font=("Segoe UI", 9, "bold"),
-                  padx=10, pady=4).pack(side="left", padx=3)
-    atualizar_hotbar()
-
-def alternar_extra_hotbar():
-    if hotbar_extra is None:
-        return
-    if hotbar_extra.winfo_ismapped():
-        hotbar_extra.pack_forget()
-        hotbar.geometry(f"{hotbar.winfo_width()}x48")
-    else:
-        hotbar_extra.pack(fill="x")
-        hotbar.geometry(f"{hotbar.winfo_width()}x190")
-    atualizar_hotbar()
-
-def alternar_hotbar():
-    if hotbar is None:
-        criar_hotbar()
-    elif hotbar.winfo_ismapped():
-        hotbar.withdraw()
-    else:
-        hotbar.deiconify()
-        hotbar.attributes("-topmost", True)
-
-def atualizar_hotbar():
-    if hotbar is None or not hotbar.winfo_exists():
-        return
-    try:
-        hotbar_rotulos["relogio"].config(text=dt.datetime.now().strftime("%H:%M"))
-        hotbar_rotulos["estimativa"].config(text=texto_estimativa())
-        estado = ("✋ Você no controle" if controle_usuario else
-                  "🤖 IA no controle" if proc else
-                  "🕐 Agendada" if inicio else "Pronta")
-        agora = dt.datetime.now()
-        decorrido = (str(agora - inicio_real).split(".")[0]
-                     if proc and inicio_real else "—")
-        restante = (str(max(fim - agora, dt.timedelta(0))).split(".")[0]
-                    if fim and (proc or inicio) else "—")
-        hotbar_rotulos["extra"].config(text=(
-            f"{estado}  •  {texto_estimativa()}\n"
-            f"🎮 Jogo: {lista.get() or '—'}\n"
-            f"📝 Tarefa: {tarefa.get('1.0', 'end').strip()[:90] or '—'}\n"
-            f"⏳ Decorrido: {decorrido}  •  Restante (limite): {restante}  •  IA: {ia.get()}\n"
-            f"{status.get()}"))
-        hotbar.attributes("-topmost", True)
-    except (NameError, tk.TclError):
-        pass
-
-
 def surgir(a=0.0):
-    app.attributes("-alpha", min(a, 1.0))
+    try:
+        app.attributes("-alpha", min(a, 1.0))
+    except tk.TclError:
+        return
     if a < 1:
         app.after(25, surgir, a + 0.08)
 
 def balancar(n=0):
-    """Pena flutuando: balança de leve e sobe/desce, como ícone vivo."""
-    ang = math.sin(n / 16) * 0.28 + 0.55
-    sobe = math.sin(n / 11) * 2.5
-    def p(x, y):
-        return (28 + x * math.cos(ang) - y * math.sin(ang),
-                29 + sobe + x * math.sin(ang) + y * math.cos(ang))
-    # silhueta da pena: ponta fina em cima, base arredondada embaixo
-    forma = [(0, -25), (7, -18), (12, -8), (12, 3), (7, 13), (1, 18),
-             (-4, 15), (-10, 6), (-12, -4), (-8, -15), (-3, -21), (0, -25)]
-    ponto.coords(pena, *[v for q in forma for v in p(*q)])
-    cor = "#ffb84d" if controle_usuario else "#5dffa5" if proc else ROXO
-    ponto.itemconfig(pena, fill=cor)
-    # haste central levemente curva + barbas dos dois lados
-    ponto.coords(haste, *p(0, -23), *p(1.5, -6), *p(1, 8), *p(-2, 24))
-    for i, linha_b in enumerate(barbas):
-        y = -17 + i * 4.6
-        larg = 9.5 - abs(i - 2.6) * 1.7
-        lado = 1 if i % 2 == 0 else -1
-        ponto.coords(linha_b, *p(0.8, y), *p(lado * larg, y - 4.5))
-    app.after(40, balancar, n + 1)
+    """Pena flutuando: balanca de leve e sobe/desce, como icone vivo."""
+    try:
+        ang = math.sin(n / 16) * 0.28 + 0.55
+        sobe = math.sin(n / 11) * 2.5
+        def p(x, y):
+            return (28 + x * math.cos(ang) - y * math.sin(ang),
+                    29 + sobe + x * math.sin(ang) + y * math.cos(ang))
+        forma = [(0, -25), (7, -18), (12, -8), (12, 3), (7, 13), (1, 18),
+                 (-4, 15), (-10, 6), (-12, -4), (-8, -15), (-3, -21), (0, -25)]
+        ponto.coords(pena, *[v for q in forma for v in p(*q)])
+        cor = "#ffb84d" if controle_usuario else "#5dffa5" if proc else ROXO
+        ponto.itemconfig(pena, fill=cor)
+        ponto.coords(haste, *p(0, -23), *p(1.5, -6), *p(1, 8), *p(-2, 24))
+        for i, linha_b in enumerate(barbas):
+            y = -17 + i * 4.6
+            larg = 9.5 - abs(i - 2.6) * 1.7
+            lado = 1 if i % 2 == 0 else -1
+            ponto.coords(linha_b, *p(0.8, y), *p(lado * larg, y - 4.5))
+    except Exception:
+        pass
+    try:
+        app.after(40, balancar, n + 1)
+    except Exception:
+        pass
 
 app.protocol("WM_DELETE_WINDOW", lambda: (salvar_autosave(incompleta=not proc and not inicio), parar(), app.destroy()))
-surgir()
-balancar()
-criar_hotbar()
-app.state("zoomed")
-app.bind("<F11>", lambda e: app.attributes("-fullscreen", not app.attributes("-fullscreen")))
-app.bind("<Escape>", lambda e: app.attributes("-fullscreen", False))
+try:
+    surgir()
+except Exception:
+    pass
+try:
+    balancar()
+except Exception:
+    pass
+try:
+    criar_hotbar()
+except Exception:
+    pass  # barrinha e enfeite: a janela principal abre sem ela
+try:
+    app.state("zoomed")
+except tk.TclError:
+    pass
+def _alternar_tela_cheia():
+    try:
+        app.attributes("-fullscreen", not app.attributes("-fullscreen"))
+    except tk.TclError:
+        pass
+def _sair_tela_cheia():
+    try:
+        app.attributes("-fullscreen", False)
+    except tk.TclError:
+        pass
+app.bind("<F11>", lambda e: _alternar_tela_cheia())
+app.bind("<Escape>", lambda e: _sair_tela_cheia())
 relogio()
 app.mainloop()
