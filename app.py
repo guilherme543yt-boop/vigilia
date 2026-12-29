@@ -1,7 +1,8 @@
 import ctypes, datetime as dt, json, os, re, shutil, subprocess, sys
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox, simpledialog, ttk
 from pathlib import Path
+import math
 import pygetwindow as gw
 
 CONGELADO = getattr(sys, "frozen", False)
@@ -70,15 +71,102 @@ def achar_jogo():
     return next((t for n, t in nomes.items() if digitado == n.lower()),
                 next((t for n, t in nomes.items() if digitado in n.lower()), ""))
 
+def ver_log():
+    arq = DADOS / "vigilia.log"
+    if arq.exists():
+        os.startfile(arq)
+    else:
+        status.set("Ainda não há registro.")
+
+def copiar():
+    app.clipboard_clear()
+    app.clipboard_append(json.dumps(CONFIG, indent=2))
+    status.set("Configuração copiada. Cole nos conectores MCP locais da sua IA.")
+
+def pastas_claude():
+    """Instalação comum e a da Microsoft Store usam pastas diferentes."""
+    loja = Path(os.getenv("LOCALAPPDATA", "")) / "Packages"
+    achadas = [p / "LocalCache" / "Roaming" / "Claude" for p in loja.glob("Claude_*")]
+    return [Path(os.environ["APPDATA"]) / "Claude", *achadas]
+
+def gravar_conector(novo):
+    try:
+        for pasta in pastas_claude():
+            arq = pasta / "claude_desktop_config.json"
+            dados = json.loads(arq.read_text(encoding="utf-8-sig")) if arq.exists() else {}
+            if arq.exists():
+                shutil.copy(arq, arq.with_suffix(".backup.json"))
+            dados.setdefault("mcpServers", {}).update(novo)
+            pasta.mkdir(parents=True, exist_ok=True)
+            arq.write_text(json.dumps(dados, indent=2), encoding="utf-8")
+        status.set("Gravado. Saia do Claude pela bandeja (perto do relógio) e abra de novo.")
+    except (OSError, ValueError):
+        status.set("Não consegui editar a configuração do Claude.")
+
+def ligar_claude():
+    if messagebox.askyesno("Claude Desktop", "Adicionar a Vigília ao Claude Desktop?"):
+        gravar_conector(CONFIG["mcpServers"])
+
+def novo_conector():
+    n = simpledialog.askstring("Novo conector", "Nome do conector:")
+    cmd = n and simpledialog.askstring("Novo conector", "Comando (ex.: npx):")
+    if not cmd:
+        return
+    args = simpledialog.askstring("Novo conector", "Argumentos separados por espaço:") or ""
+    if messagebox.askyesno("Atenção", f"Um conector roda programas no seu PC. Só adicione se confiar.\n\n{cmd} {args}"):
+        gravar_conector({n: {"command": cmd, "args": args.split()}})
+
+TUTORIAIS = {
+    "Claude": "1. Clique em Ligar no Claude Desktop.\n2. Saia do Claude pela bandeja e abra de novo.\n3. Em uma conversa nova, peça: use a Vigília e olhe a tela do meu jogo.\n\nSe falhar, veja em %APPDATA%\\Claude\\logs o arquivo mcp-server-vigilia.log.",
+    "Muse": "Use o Muse Code (o chat do site não alcança o seu PC).\n1. Copiar configuração.\n2. Cadastre como conector MCP local.\n3. muse login.",
+    "ChatGPT": "O site do ChatGPT não se liga a um conector local como este. Uma extensão de navegador está nos planos, ainda não existe.",
+    "Gemini": "O site do Gemini não se liga a este conector. Programas que aceitam MCP local podem usar Copiar configuração (não testado).",
+}
+
 def ajuda():
-    messagebox.showinfo("Como conectar a IA",
-        "CLAUDE DESKTOP\n1. Clique em Ligar no Claude Desktop.\n2. Feche o Claude por completo e abra de novo.\n"
-        "3. Peça: use a Vigília, liste as janelas e escolha meu jogo.\n\n"
-        "CLAUDE CODE\nInstale, faça login e escolha Claude Code antes de Agendar.\n\n"
-        "MUSE CODE\n1. Clique em Copiar configuração.\n2. Cadastre como conector MCP local no Muse Code.\n"
-        "3. Faça login (muse login).\n\n"
-        "OUTRAS IAS\nSó as que aceitam MCP local. Sites de chat não alcançam o seu PC.\n\n"
-        "Se mudar o Vigilia.exe de lugar, ligue o conector de novo.")
+    painel = tk.Frame(app, bg=FUNDO)
+    painel.place(relx=0, rely=1, relwidth=1, relheight=1)
+    miolo = tk.Frame(painel, bg=FUNDO)
+    miolo.pack(expand=True)
+    tk.Label(miolo, text="Como conectar", bg=FUNDO, fg=TEXTO, font=("Segoe UI", 22, "bold")).pack(pady=(0, 16))
+    barra = tk.Frame(miolo, bg=FUNDO)
+    barra.pack()
+    cartao = tk.Frame(miolo, bg=CARTAO, padx=28, pady=20)
+    cartao.pack(pady=14)
+    passos = tk.Frame(cartao, bg=CARTAO, width=520, height=230)
+    passos.pack_propagate(False)
+    passos.pack()
+    abas = {}
+
+    def mostrar(escolha):
+        for nome_ia, b in abas.items():
+            ativa = nome_ia == escolha
+            b.config(bg=ROXO if ativa else CARTAO, fg=FUNDO if ativa else TEXTO)
+        for w in passos.winfo_children():
+            w.destroy()
+        for linha_texto in TUTORIAIS[escolha].split("\n"):
+            if linha_texto:
+                tk.Label(passos, text=linha_texto, bg=CARTAO, fg=TEXTO, font=("Segoe UI", 11),
+                         wraplength=500, justify="left", anchor="w").pack(fill="x", pady=4)
+
+    for nome_ia in TUTORIAIS:
+        abas[nome_ia] = tk.Button(barra, text=nome_ia, relief="flat", cursor="hand2", width=11, pady=6,
+                                  font=("Segoe UI", 10, "bold"), command=lambda n=nome_ia: mostrar(n))
+        abas[nome_ia].pack(side="left", padx=3)
+
+    def deslizar(y, alvo, fim=None):
+        painel.place_configure(rely=y)
+        if abs(y - alvo) > 0.01:
+            app.after(15, deslizar, y + (alvo - y) * 0.25, alvo, fim)
+        else:
+            painel.place_configure(rely=alvo)
+            if fim:
+                fim()
+
+    tk.Button(miolo, text="← Voltar", relief="flat", cursor="hand2", bg=CARTAO, fg=TEXTO, padx=24, pady=6,
+              font=("Segoe UI", 10, "bold"), command=lambda: deslizar(0, 1, painel.destroy)).pack()
+    mostrar("Claude")
+    deslizar(1, 0)
 
 def ver_log():
     arq = DADOS / "vigilia.log"
@@ -92,20 +180,54 @@ def copiar():
     app.clipboard_append(json.dumps(CONFIG, indent=2))
     status.set("Configuração copiada. Cole nos conectores MCP locais da sua IA.")
 
-def ligar_claude():
-    arq = Path(os.environ["APPDATA"]) / "Claude" / "claude_desktop_config.json"
-    if not messagebox.askyesno("Claude Desktop", f"Adicionar a Vigília em\n{arq}?"):
-        return
+def pastas_claude():
+    """Instalação comum e a da Microsoft Store usam pastas diferentes."""
+    loja = Path(os.getenv("LOCALAPPDATA", "")) / "Packages"
+    achadas = [p / "LocalCache" / "Roaming" / "Claude" for p in loja.glob("Claude_*")]
+    return [Path(os.environ["APPDATA"]) / "Claude", *achadas]
+
+def gravar_conector(novo):
     try:
-        dados = json.loads(arq.read_text(encoding="utf-8")) if arq.exists() else {}
-        if arq.exists():
-            shutil.copy(arq, arq.with_suffix(".backup.json"))
-        dados.setdefault("mcpServers", {}).update(CONFIG["mcpServers"])
-        arq.parent.mkdir(parents=True, exist_ok=True)
-        arq.write_text(json.dumps(dados, indent=2), encoding="utf-8")
-        status.set("Feito. Feche o Claude Desktop por completo e abra de novo.")
+        for pasta in pastas_claude():
+            arq = pasta / "claude_desktop_config.json"
+            dados = json.loads(arq.read_text(encoding="utf-8-sig")) if arq.exists() else {}
+            if arq.exists():
+                shutil.copy(arq, arq.with_suffix(".backup.json"))
+            dados.setdefault("mcpServers", {}).update(novo)
+            pasta.mkdir(parents=True, exist_ok=True)
+            arq.write_text(json.dumps(dados, indent=2), encoding="utf-8")
+        status.set("Gravado. Saia do Claude pela bandeja (perto do relógio) e abra de novo.")
     except (OSError, ValueError):
-        status.set("Não consegui editar. Use Copiar configuração.")
+        status.set("Não consegui editar a configuração do Claude.")
+
+def ligar_claude():
+    if messagebox.askyesno("Claude Desktop", "Adicionar a Vigília ao Claude Desktop?"):
+        gravar_conector(CONFIG["mcpServers"])
+
+def novo_conector():
+    n = simpledialog.askstring("Novo conector", "Nome do conector:")
+    cmd = n and simpledialog.askstring("Novo conector", "Comando (ex.: npx):")
+    if not cmd:
+        return
+    args = simpledialog.askstring("Novo conector", "Argumentos separados por espaço:") or ""
+    if messagebox.askyesno("Atenção", f"Um conector roda programas no seu PC. Só adicione se confiar.\n\n{cmd} {args}"):
+        gravar_conector({n: {"command": cmd, "args": args.split()}})
+
+TUTORIAIS = {
+    "Claude": "1. Clique em Ligar no Claude Desktop.\n2. Saia do Claude pela bandeja e abra de novo.\n3. Em uma conversa nova, peça: use a Vigília e olhe a tela do meu jogo.\n\nSe falhar, veja em %APPDATA%\\Claude\\logs o arquivo mcp-server-vigilia.log.",
+    "Muse": "Use o Muse Code (o chat do site não alcança o seu PC).\n1. Copiar configuração.\n2. Cadastre como conector MCP local.\n3. muse login.",
+    "ChatGPT": "O site do ChatGPT não se liga a um conector local como este. Uma extensão de navegador está nos planos, ainda não existe.",
+    "Gemini": "O site do Gemini não se liga a este conector. Programas que aceitam MCP local podem usar Copiar configuração (não testado).",
+}
+
+def ajuda():
+    j = tk.Toplevel(app, bg=FUNDO, padx=16, pady=16)
+    j.title("Como conectar")
+    abas = ttk.Notebook(j)
+    abas.pack()
+    for ia_nome, texto in TUTORIAIS.items():
+        abas.add(tk.Label(abas, text=texto, bg=CARTAO, fg=TEXTO, wraplength=420, justify="left",
+                          padx=16, pady=16, width=55, height=10, anchor="nw"), text=ia_nome)
 
 def agendar():
     global inicio, fim, pedido, ia_atual
@@ -142,7 +264,16 @@ def parar(motivo="Parado."):
     status.set(motivo)
 
 def iniciar():
-    global proc
+    global proc, inicio
+    if ia_atual == "Lembrete (grátis)":
+        app.clipboard_clear()
+        app.clipboard_append(pedido)
+        app.deiconify()
+        app.bell()
+        inicio = None
+        acordado(False)
+        status.set("Hora! Pedido copiado: cole no seu chat (Ctrl+V).")
+        return messagebox.showinfo("Vigília", status.get())
     exe = shutil.which("muse" if ia_atual == "Muse Code" else "claude")
     if not exe:
         return parar(f"{ia_atual} não encontrado neste PC.")
@@ -185,7 +316,7 @@ estilo.map("TCombobox", fieldbackground=[("readonly", CARTAO)], foreground=[("re
 CAMPO = dict(bg=CARTAO, fg=TEXTO, insertbackground=TEXTO, relief="flat", font=("Segoe UI", 10))
 
 def rotulo(texto):
-    tk.Label(app, text=texto, bg=FUNDO, fg=TEXTO, font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(8, 2))
+    tk.Label(pai, text=texto, bg=FUNDO, fg=TEXTO, font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(8, 2))
 
 def botao(pai, texto, acao, cor=CARTAO, letra=TEXTO):
     b = tk.Button(pai, text=texto, command=acao, bg=cor, fg=letra, relief="flat", cursor="hand2",
@@ -195,7 +326,7 @@ def botao(pai, texto, acao, cor=CARTAO, letra=TEXTO):
     return b
 
 def linha(*itens):
-    q = tk.Frame(app, bg=FUNDO)
+    q = tk.Frame(pai, bg=FUNDO)
     q.pack(fill="x", pady=3)
     for texto, acao in itens:
         botao(q, texto, acao).pack(side="left", expand=True, fill="x", padx=2)
@@ -210,38 +341,48 @@ def modelo(texto):
 
 topo = tk.Frame(app, bg=FUNDO)
 topo.pack(fill="x")
-ponto = tk.Canvas(topo, width=20, height=20, bg=FUNDO, highlightthickness=0)
+ponto = tk.Canvas(topo, width=56, height=56, bg=FUNDO, highlightthickness=0)
 ponto.pack(side="left")
-bola = ponto.create_oval(5, 5, 15, 15, fill=ROXO, outline="")
+folha = ponto.create_polygon([0] * 6, smooth=True, outline="")
+talo = ponto.create_line(0, 0, 0, 0, fill="#d8ffe8", width=2)
 tk.Label(topo, text="Vigília", bg=FUNDO, fg=TEXTO, font=("Segoe UI", 22, "bold")).pack(side="left", padx=6)
 botao(topo, "Como conectar?", ajuda).pack(side="right")
+meio = tk.Frame(app, bg=FUNDO)
+meio.pack(expand=True)
+esq, dire = tk.Frame(meio, bg=FUNDO), tk.Frame(meio, bg=FUNDO)
+esq.pack(side="left", anchor="n", padx=20)
+dire.pack(side="left", anchor="n", padx=20)
+pai = esq
 rotulo("Jogo (escolha ou digite o nome)")
-lista = ttk.Combobox(app, width=58, postcommand=atualizar_janelas)
+lista = ttk.Combobox(pai, width=58, postcommand=atualizar_janelas)
 lista.pack(fill="x")
 rotulo("O que fazer")
-tarefa = tk.Text(app, height=4, width=52, **CAMPO)
+tarefa = tk.Text(pai, height=4, width=52, **CAMPO)
 tarefa.pack(fill="x")
 linha(("Olhar a tela", lambda: modelo("Olhe a tela e me diga o que vê, sem clicar.")),
       ("Pegar o trem", lambda: modelo("Pegue o próximo trem até: ")),
       ("Fazer missão", lambda: modelo("Complete a missão: ")))
 rotulo("Quando (agora ou HH:MM)")
-hora = tk.Entry(app, **CAMPO)
+hora = tk.Entry(pai, **CAMPO)
 hora.insert(0, "agora")
 hora.pack(fill="x", ipady=3)
 linha(*[(h, lambda h=h: por(hora, h)) for h in ("agora", "02:00", "03:00", "12:00")])
 rotulo("Tempo máximo (minutos)")
-minutos = tk.Entry(app, **CAMPO)
+minutos = tk.Entry(pai, **CAMPO)
 minutos.insert(0, "60")
 minutos.pack(fill="x", ipady=3)
-rotulo("IA para o agendamento")
-ia = ttk.Combobox(app, state="readonly", values=["Muse Code", "Claude Code"])
+pai = dire
+rotulo("Na hora marcada, usar")
+ia = ttk.Combobox(pai, state="readonly", values=["Lembrete (grátis)", "Muse Code", "Claude Code"])
 ia.current(0)
 ia.pack(fill="x", pady=(0, 8))
-botao(app, "▶  Agendar", agendar, ROXO, FUNDO).pack(fill="x", pady=2)
+botao(pai, "▶  Agendar", agendar, ROXO, FUNDO).pack(fill="x", pady=2)
 linha(("Parar", parar), ("Ver registro", ver_log))
+rotulo("Conectores")
 linha(("Ligar no Claude Desktop", ligar_claude), ("Copiar configuração", copiar))
+linha(("+ Adicionar outro conector", novo_conector))
 status = tk.StringVar(value="Pronta. Emergência: mouse no canto da tela.")
-tk.Label(app, textvariable=status, bg=FUNDO, fg=ROXO, wraplength=400).pack(pady=8)
+tk.Label(dire, textvariable=status, bg=FUNDO, fg=ROXO, wraplength=400).pack(pady=8)
 try:
     salvo = json.loads(PREFS.read_text(encoding="utf-8"))
     modelo(salvo["tarefa"])
@@ -254,14 +395,19 @@ def surgir(a=0.0):
     if a < 1:
         app.after(25, surgir, a + 0.08)
 
-def pulsar(n=0):
-    r = 3 + abs(n % 12 - 6) / 2
-    ponto.coords(bola, 10 - r, 10 - r, 10 + r, 10 + r)
-    ponto.itemconfig(bola, fill="#5dffa5" if inicio else ROXO)
-    app.after(90, pulsar, n + 1)
+def balancar(n=0):
+    ang = math.sin(n / 12) * 0.35 + 0.6
+    def p(x, y):
+        return (28 + x * math.cos(ang) - y * math.sin(ang), 30 + x * math.sin(ang) + y * math.cos(ang))
+    forma = [(0, -24), (13, -10), (12, 6), (0, 17), (0, 17), (-12, 6), (-13, -10), (0, -24)]
+    ponto.coords(folha, *[v for q in forma for v in p(*q)])
+    ponto.itemconfig(folha, fill="#5dffa5" if inicio else "#3fcf86")
+    ponto.coords(talo, *p(0, -16), *p(0, 24))
+    app.after(40, balancar, n + 1)
 
 app.protocol("WM_DELETE_WINDOW", lambda: (parar(), app.destroy()))
 surgir()
-pulsar()
+balancar()
+app.state("zoomed")
 relogio()
 app.mainloop()
