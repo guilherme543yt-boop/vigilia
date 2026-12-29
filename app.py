@@ -365,8 +365,15 @@ TUTORIAIS = {
                  "2. Aqui no app, clique em Escolher pasta e aponte pra ela.\n"
                  "3. Clique no jogo da lista.\n"
                  "4. Abra o Claude e peça: “usa a Vigília e joga pra mim”.\n\n"
-                 "A IA abre o jogo sozinha e joga com o mouse roxo. "
-                 "Pra parar na hora: mouse num canto da tela.",
+                 "A IA abre o jogo sozinha. O mouse roxo é pequeno, só aparece "
+                 "enquanto ela clica (cliques atravessam ele) e some se você "
+                 "mexer o seu mouse. A barrinha no topo só aparece enquanto "
+                 "a IA age, com Assumir/Devolver/Parar.\n\n"
+                 "SEGUNDO PLANO: se você for usar o PC pra outra coisa, "
+                 "deixe a janela do jogo visível do lado. A IA tenta jogar "
+                 "sem roubar seu mouse, mas muitos jogos ignoram clique em "
+                 "segundo plano — se não rolar, ela pausa e avisa, sem "
+                 "forçar. Pra parar na hora: mouse num canto da tela.",
     "Claude": "1. Clique em Ligar no Claude Desktop.\n"
               "2. Saia do Claude pela bandeja (perto do relógio) e abra de novo.\n"
               "3. Numa conversa nova, peça: usa a Vigília e joga pra mim.\n\n"
@@ -569,7 +576,13 @@ rotulo_pronto = tk.Label(c2, text="", bg=CARTAO, fg=MUTED, font=("Segoe UI", 12,
                          wraplength=600, justify="left")
 rotulo_pronto.pack(anchor="w", pady=4)
 tk.Label(c2, text="A conversa é no Claude mesmo: pede o que quer (farm, missão, "
-                  "upar nível…) e a IA abre o jogo escolhido e faz. "
+                  "upar nível…) e a IA abre o jogo escolhido e faz. O mouse "
+                  "roxo é pequeno, só aparece enquanto ela clica e some se "
+                  "você mexer o seu. A barrinha no topo aparece só enquanto "
+                  "ela age (Assumir/Devolver/Parar + tempo).\n"
+                  "Quer usar o PC pra outra coisa? Deixe o jogo visível do "
+                  "lado: a IA tenta sem roubar seu mouse, mas muitos jogos "
+                  "ignoram clique em segundo plano — aí ela pausa e avisa. "
                   "Pra parar na hora, joga o mouse num canto da tela.",
          bg=CARTAO, fg=MUTED, font=("Segoe UI", 10),
          wraplength=600, justify="left").pack(anchor="w", pady=(2, 4))
