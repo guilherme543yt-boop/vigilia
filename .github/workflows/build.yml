@@ -1,0 +1,22 @@
+name: Montar app
+on:
+  push:
+    branches: [main]
+    paths: ["*.py", "requirements.txt", "TERMOS.md", ".github/workflows/build.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller --onefile --noconsole --name Vigilia --add-data "TERMOS.md;." app.py
+      - run: pyinstaller --onefile --name VigiliaConector --collect-all mcp servidor.py
+      - run: Compress-Archive -Path dist/*.exe, TERMOS.md, LICENSE -DestinationPath Vigilia-Windows.zip
+      - run: gh release create "v0.${{ github.run_number }}" Vigilia-Windows.zip --title "Vigília 0.${{ github.run_number }}" --notes "Versão inicial, não testada."
+        env:
+          GH_TOKEN: ${{ github.token }}
