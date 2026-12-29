@@ -1181,8 +1181,46 @@ tk.Label(titulos, text="sua ajudante de IA nos jogos", bg=FUNDO, fg=MUTED,
 botao(topo, "Como conectar?", ajuda, fonte=11).pack(side="right", pady=10)
 tk.Frame(app, bg=ROXO, height=2).pack(fill="x", padx=34)
 
-meio = tk.Frame(app, bg=FUNDO, padx=34, pady=16)
-meio.pack(expand=True, fill="both")
+# área central com rolagem vertical (roda do mouse em qualquer lugar)
+area_rolagem = tk.Frame(app, bg=FUNDO)
+area_rolagem.pack(expand=True, fill="both")
+tela_rolagem = tk.Canvas(area_rolagem, bg=FUNDO, highlightthickness=0, bd=0)
+barra_rolagem = tk.Scrollbar(area_rolagem, orient="vertical",
+                             command=tela_rolagem.yview,
+                             bg=CARTAO2, troughcolor=FUNDO,
+                             activebackground=ROXO, width=14)
+tela_rolagem.configure(yscrollcommand=barra_rolagem.set)
+barra_rolagem.pack(side="right", fill="y")
+tela_rolagem.pack(side="left", expand=True, fill="both")
+meio = tk.Frame(tela_rolagem, bg=FUNDO, padx=34, pady=16)
+janela_meio = tela_rolagem.create_window((0, 0), window=meio, anchor="nw")
+
+def _ajustar_rolagem(_evento=None):
+    tela_rolagem.configure(scrollregion=tela_rolagem.bbox("all"))
+    largura = tela_rolagem.winfo_width()
+    if largura > 1:
+        tela_rolagem.itemconfigure(janela_meio, width=largura)
+
+meio.bind("<Configure>", _ajustar_rolagem)
+tela_rolagem.bind("<Configure>", _ajustar_rolagem)
+
+def _rolar_com_roda(evento):
+    # caixas de texto rolam o próprio conteúdo; o resto rola a página
+    if isinstance(evento.widget, tk.Text):
+        return
+    if getattr(evento, "delta", 0):
+        passo = -1 if evento.delta > 0 else 1
+    elif getattr(evento, "num", None) == 4:
+        passo = -1
+    elif getattr(evento, "num", None) == 5:
+        passo = 1
+    else:
+        return
+    tela_rolagem.yview_scroll(passo * 3, "units")
+
+app.bind_all("<MouseWheel>", _rolar_com_roda)
+app.bind_all("<Button-4>", _rolar_com_roda)
+app.bind_all("<Button-5>", _rolar_com_roda)
 meio.columnconfigure(0, weight=3, uniform="col")
 meio.columnconfigure(1, weight=2, uniform="col")
 esq = tk.Frame(meio, bg=FUNDO)
