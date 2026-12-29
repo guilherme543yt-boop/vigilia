@@ -1,11 +1,12 @@
-import ctypes, datetime as dt, re, shutil, subprocess
+import ctypes, datetime as dt, re, shutil, subprocess, sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 from pathlib import Path
 import pygetwindow as gw
 
-AQUI = Path(__file__).parent
-ACEITE = AQUI / ".termos_aceitos"
+AQUI = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+PASTA = Path(sys.executable if getattr(sys, "frozen", False) else __file__).parent
+ACEITE = PASTA / ".termos_aceitos"
 proc = inicio = fim = None
 pedido = ""
 
