@@ -11,7 +11,8 @@ try:
 except Exception:
     pass
 
-ACEITE = Path(__file__).with_name(".termos_aceitos")
+PASTA = Path(sys.executable if getattr(sys, "frozen", False) else __file__).parent
+ACEITE = PASTA / ".termos_aceitos"
 LIMITE = int(os.getenv("LIMITE_MINUTOS", "480")) * 60
 TECLAS = {"enter", "esc", "space", "tab", "up", "down", "left", "right",
           *"abcdefghijklmnopqrstuvwxyz0123456789"}
