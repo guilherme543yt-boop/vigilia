@@ -15,6 +15,23 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt pyinstaller
       - run: pyinstaller --onefile --hide-console hide-early --name Vigilia --add-data "TERMOS.md;." --collect-all mcp app.py
-      - run: gh release create "v0.${{ github.run_number }}" dist/Vigilia.exe --title "Vigília 0.${{ github.run_number }}" --notes "Versão inicial, não testada."
+      - uses: actions/upload-artifact@v4
+        with: {name: win64, path: dist/Vigilia.exe}
+  build32:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", architecture: "x86"}
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller --onefile --hide-console hide-early --name Vigilia-32 --add-data "TERMOS.md;." --collect-all mcp app.py
+      - uses: actions/upload-artifact@v4
+        with: {name: win32, path: dist/Vigilia-32.exe}
+  release:
+    needs: [build, build32]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+      - run: gh release create "v0.${{ github.run_number }}" win64/Vigilia.exe win32/Vigilia-32.exe --title "Vigília 0.${{ github.run_number }}" --notes "Versão inicial, não testada." --repo ${{ github.repository }}
         env:
           GH_TOKEN: ${{ github.token }}
