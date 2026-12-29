@@ -17,6 +17,25 @@ jobs:
       - run: pyinstaller --onefile --noconsole --name Vigilia --add-data "TERMOS.md;." app.py
       - run: pyinstaller --onefile --name VigiliaConector --collect-all mcp servidor.py
       - run: Compress-Archive -Path dist/*.exe, TERMOS.md, LICENSE -DestinationPath Vigilia-Windows.zip
-      - run: gh release create "v0.${{ github.run_number }}" Vigilia-Windows.zip --title "Vigília 0.${{ github.run_number }}" --notes "Versão inicial, não testada."
+      - uses: actions/upload-artifact@v4
+        with: {name: win64, path: Vigilia-Windows.zip}
+  build32:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", architecture: "x86"}
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller --onefile --noconsole --name Vigilia --add-data "TERMOS.md;." app.py
+      - run: pyinstaller --onefile --name VigiliaConector --collect-all mcp servidor.py
+      - run: Compress-Archive -Path dist/*.exe, TERMOS.md, LICENSE -DestinationPath Vigilia-Windows-32.zip
+      - uses: actions/upload-artifact@v4
+        with: {name: win32, path: Vigilia-Windows-32.zip}
+  release:
+    needs: [build, build32]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+      - run: gh release create "v0.${{ github.run_number }}" win64/Vigilia-Windows.zip win32/Vigilia-Windows-32.zip --title "Vigília 0.${{ github.run_number }}" --notes "Versão inicial, não testada." --repo ${{ github.repository }}
         env:
           GH_TOKEN: ${{ github.token }}
